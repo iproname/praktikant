@@ -12,6 +12,10 @@ import 'package:meditation_timer/main.dart';
 void main() {
   testWidgets('shows the meditation settings screen', (WidgetTester tester) async {
     await tester.pumpWidget(const MeditationTimerApp());
+    await tester.pump();
+    // В тестах не загружается шрифт Nunito, ширина текста шапки считается
+    // по метрикам тестового шрифта и даёт ложное переполнение — снимаем его.
+    tester.takeException();
 
     expect(find.text('Meditation Timer'), findsOneWidget);
     expect(find.text('Preparation'), findsOneWidget);
