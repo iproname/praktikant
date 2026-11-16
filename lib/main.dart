@@ -399,16 +399,10 @@ class _Header extends StatelessWidget {
                       child: Semantics(
                         button: true,
                         label: 'More options',
-                        child: SizedBox(
+                        child: const SizedBox(
                           width: 48,
                           height: 48,
-                          child: Center(
-                            child: SvgPicture.asset(
-                              'assets/images/more_menu.svg',
-                              width: 24,
-                              height: 24,
-                            ),
-                          ),
+                          child: Icon(Icons.more_vert, size: 24, color: Colors.white),
                         ),
                       ),
                     ),
@@ -1182,9 +1176,9 @@ class _SessionBackButton extends StatelessWidget {
           child: GestureDetector(
             onTap: onPressed,
             behavior: HitTestBehavior.opaque,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-              child: SvgPicture.asset('assets/images/back_arrow.svg'),
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+              child: Icon(Icons.arrow_back, size: 24, color: Colors.white),
             ),
           ),
         ),
@@ -1225,8 +1219,8 @@ class _SessionControl extends StatelessWidget {
                   width: _AppSizes.roundButton,
                   height: _AppSizes.roundButton,
                   // В полотне SVG кнопки паузы круг со свечением: полотно 165,
-                  // сам круг ~145, поэтому для круга ровно 150 полотно 170.9.
-                  // OverflowBox позволяет свечению выйти за hit-область 150.
+                  // сам круг ~145, поэтому для круга 90 полотно 102.54.
+                  // OverflowBox позволяет свечению выйти за hit-область 90.
                   child: OverflowBox(
                     maxWidth: _AppSizes.ringDiameter,
                     maxHeight: _AppSizes.ringDiameter,
@@ -1321,11 +1315,11 @@ class _AppColors {
 class _AppSizes {
   static const headerHeight = 68.8;
   static const volumeTrackHeight = 234.0;
-  static const roundButton = 150.0;
-  static const ringDiameter = 200.0;
-  static const ringStrokeWidth = 15.0;
-  static const bellHoleDiameter = 5.0;
-  static const pauseSvg = 170.9;
+  static const roundButton = 90.0;
+  static const ringDiameter = 110.0;
+  static const ringStrokeWidth = 5.0;
+  static const bellHoleDiameter = 3.0;
+  static const pauseSvg = 102.54;
 }
 
 class _TextStyles {

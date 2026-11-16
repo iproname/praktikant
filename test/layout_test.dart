@@ -30,7 +30,7 @@ void main() {
     tester.takeException();
 
     final title = tester.getRect(find.text('Meditation Timer'));
-    final menu = tester.getRect(_svg('assets/images/more_menu.svg'));
+    final menu = tester.getRect(find.byIcon(Icons.more_vert));
     final preparation = tester.getRect(_card('Preparation'));
     final interval = tester.getRect(_card('Interval Bell'));
     final practice = tester.getRect(_card('Practice'));

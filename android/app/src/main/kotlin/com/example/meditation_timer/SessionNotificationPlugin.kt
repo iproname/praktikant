@@ -12,9 +12,7 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.provider.Settings
-import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.pravera.flutter_foreground_task.FlutterForegroundTaskLifecycleListener
@@ -29,7 +27,6 @@ import kotlin.math.roundToInt
 class SessionNotificationPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     FlutterForegroundTaskLifecycleListener {
     private lateinit var context: Context
-    private var notificationWhen = 0L
     private var mainEngineAttached = false
     private var backgroundEngineActive = false
     private var mainChannel: MethodChannel? = null
@@ -131,34 +128,26 @@ class SessionNotificationPlugin : FlutterPlugin, MethodChannel.MethodCallHandler
 
     private fun updateNotification(call: MethodCall) {
         val running = call.argument<Boolean>("running") ?: true
+        val completed = call.argument<Boolean>("completed") ?: false
         val inPreparation = call.argument<Boolean>("inPreparation") ?: false
         val timerMilliseconds = call.argument<Number>("timerMilliseconds")?.toLong() ?: 0L
         val initialTime = call.argument<String>("initialTime") ?: "00:00"
         val hoursPrefix = call.argument<String>("hoursPrefix").orEmpty()
         val totalText = call.argument<String>("totalText") ?: "∞"
-        val reset = call.argument<Boolean>("reset") ?: false
 
         updateMediaSession(running)
-        if (reset || notificationWhen == 0L) notificationWhen = System.currentTimeMillis()
-        val base = if (inPreparation) {
-            SystemClock.elapsedRealtime() + timerMilliseconds
+        val now = System.currentTimeMillis()
+        val chronometerBase = if (inPreparation) {
+            now + timerMilliseconds
         } else {
-            SystemClock.elapsedRealtime() - timerMilliseconds
+            now - timerMilliseconds
         }
-
-        val views = RemoteViews(context.packageName, R.layout.session_notification).apply {
-            setTextViewText(R.id.notification_elapsed, initialTime)
-            setTextViewText(R.id.notification_hours, hoursPrefix)
-            setTextViewText(R.id.notification_total, " / $totalText")
-            setImageViewResource(
-                R.id.notification_toggle,
-                if (running) R.drawable.ic_notification_pause else R.drawable.ic_notification_play,
-            )
-            setContentDescription(R.id.notification_toggle, if (running) "Pause" else "Play")
-            setOnClickPendingIntent(R.id.notification_toggle, toggleIntent())
-            setChronometerCountDown(R.id.notification_elapsed, inPreparation)
-            setChronometer(R.id.notification_elapsed, base, null, running)
-        }
+        val displayedTime = if (completed) totalText else "$hoursPrefix$initialTime"
+        val toggleAction = NotificationCompat.Action.Builder(
+            if (running) R.drawable.ic_notification_pause else R.drawable.ic_notification_play,
+            if (running) "Pause" else "Play",
+            toggleIntent(),
+        ).build()
 
         val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
         val contentIntent = PendingIntent.getActivity(
@@ -170,14 +159,15 @@ class SessionNotificationPlugin : FlutterPlugin, MethodChannel.MethodCallHandler
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_praktikant)
             .setContentTitle("Meditation Timer")
-            .setContentText("$initialTime / $totalText")
-            .setCustomContentView(views)
-            .setCustomBigContentView(views)
+            .setContentText("$displayedTime / $totalText")
             .setContentIntent(contentIntent)
+            .addAction(toggleAction)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .setWhen(notificationWhen)
+            .setShowWhen(running)
+            .setWhen(chronometerBase)
+            .setUsesChronometer(running)
+            .setDeleteIntent(dismissedIntent())
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .apply {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -185,6 +175,11 @@ class SessionNotificationPlugin : FlutterPlugin, MethodChannel.MethodCallHandler
                 }
             }
             .build()
+            .apply {
+                if (running && inPreparation && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    extras.putBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, true)
+                }
+            }
 
         NotificationManagerCompat.from(context).notify(SERVICE_ID, notification)
     }
@@ -202,6 +197,18 @@ class SessionNotificationPlugin : FlutterPlugin, MethodChannel.MethodCallHandler
         )
     }
 
+    private fun dismissedIntent(): PendingIntent {
+        val intent = Intent("onNotificationDismissed").apply {
+            setPackage(context.packageName)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            2,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     override fun onTaskStart(starter: FlutterForegroundTaskStarter) {
         startMediaSession()
     }
@@ -209,7 +216,6 @@ class SessionNotificationPlugin : FlutterPlugin, MethodChannel.MethodCallHandler
     override fun onTaskRepeatEvent() {}
 
     override fun onTaskDestroy() {
-        notificationWhen = 0L
         backgroundEngineActive = false
         mediaSession?.release()
         mediaSession = null

@@ -89,6 +89,14 @@ class MeditationTaskHandler extends TaskHandler {
     if (id == 'toggle') _toggle();
   }
 
+  @override
+  void onNotificationDismissed() {
+    final session = _session;
+    if (session == null || !session.running) return;
+    _notificationState = null;
+    unawaited(_publish());
+  }
+
   void _toggle() {
     final session = _session;
     if (session == null) return;
@@ -142,15 +150,18 @@ class MeditationTaskHandler extends TaskHandler {
     final total = session.practiceMinutes;
     final practiceElapsed = session.practiceElapsed;
     final inPreparation = session.inPreparation;
+    final completed = !inPreparation && session.completed;
     final timerMilliseconds = inPreparation
         ? (session.preparation - session.elapsed).inMilliseconds
         : practiceElapsed.inMilliseconds % Duration.millisecondsPerHour;
-    final useHours = !inPreparation &&
+    final useHours = !completed && !inPreparation &&
         (total == null ? practiceElapsed.inSeconds >= 3600 : total > 60);
     final hoursPrefix = useHours ? '${practiceElapsed.inHours.toString().padLeft(2, '0')}:' : '';
     final initialTime = inPreparation
         ? SessionController.formatClock(Duration(seconds: (timerMilliseconds / 1000).ceil()))
-        : SessionController.formatNotificationClock(Duration(milliseconds: timerMilliseconds));
+        : completed && total != null
+            ? SessionController.formatNotificationClock(Duration(minutes: total))
+            : SessionController.formatNotificationClock(Duration(milliseconds: timerMilliseconds));
     final totalText = total == null
         ? '∞'
         : SessionController.formatNotificationClock(
@@ -160,6 +171,7 @@ class MeditationTaskHandler extends TaskHandler {
 
     await _notificationChannel.invokeMethod<void>('update', {
       'running': session.running,
+      'completed': completed,
       'inPreparation': inPreparation,
       'timerMilliseconds': timerMilliseconds,
       'initialTime': initialTime,

@@ -1,15 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:meditation_timer/main.dart';
 
-Finder _menuIcon() => find.byWidgetPredicate(
-      (w) =>
-          w is SvgPicture &&
-          (w.bytesLoader as SvgAssetLoader).assetName == 'assets/images/more_menu.svg',
-    );
+Finder _menuIcon() => find.byIcon(Icons.more_vert);
 
 void main() {
   // В тестах шрифты из pubspec не подхватываются автоматически: без Nunito

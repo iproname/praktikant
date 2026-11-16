@@ -285,7 +285,7 @@ void main() {
     expect(find.descendant(of: session, matching: find.text('00:30')), findsOneWidget);
     expect(find.descendant(of: session, matching: find.text('12 min')), findsOneWidget);
 
-    await tester.tap(_svg('assets/images/back_arrow.svg'));
+    await tester.tap(find.byIcon(Icons.arrow_back));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Meditation Timer'), findsOneWidget);
