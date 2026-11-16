@@ -26,16 +26,16 @@ void main() {
     await tester.pumpWidget(const MeditationTimerApp());
     await tester.pump();
 
-    expect(find.text('version 0.1'), findsNothing);
+    expect(find.text('version 0.1.2'), findsNothing);
     expect(find.text('Exit'), findsNothing);
 
     await tester.tap(_menuIcon());
     await tester.pump();
 
-    expect(find.text('version 0.1'), findsOneWidget);
+    expect(find.text('version 0.1.2'), findsOneWidget);
     expect(find.text('Exit'), findsOneWidget);
 
-    final versionText = tester.widget<Text>(find.text('version 0.1'));
+    final versionText = tester.widget<Text>(find.text('version 0.1.2'));
     final exitText = tester.widget<Text>(find.text('Exit'));
     for (final text in [versionText, exitText]) {
       expect(text.style?.fontFamily, 'Nunito');
@@ -44,14 +44,14 @@ void main() {
     }
 
     // Тап по пункту version ничего не делает — меню остаётся открытым.
-    await tester.tap(find.text('version 0.1'));
+    await tester.tap(find.text('version 0.1.2'));
     await tester.pump();
     expect(find.text('Exit'), findsOneWidget);
 
     // Тап вне меню закрывает его.
     await tester.tapAt(const Offset(400, 500));
     await tester.pump();
-    expect(find.text('version 0.1'), findsNothing);
+    expect(find.text('version 0.1.2'), findsNothing);
     expect(find.text('Exit'), findsNothing);
   });
 

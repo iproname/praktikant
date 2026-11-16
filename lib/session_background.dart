@@ -2,11 +2,39 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
 import 'session_controller.dart';
 
 const _settingsKey = 'active_session_settings';
+
+class ForegroundSessionSettings {
+  const ForegroundSessionSettings({
+    required this.preparationSeconds,
+    required this.practiceMinutes,
+    required this.intervalMinutes,
+    required this.volume,
+  });
+
+  final int preparationSeconds;
+  final int? practiceMinutes;
+  final int? intervalMinutes;
+  final int volume;
+}
+
+Future<ForegroundSessionSettings?> getForegroundSessionSettings() async {
+  final encoded = await FlutterForegroundTask.getData<String>(key: _settingsKey);
+  if (encoded == null) return null;
+  final json = jsonDecode(encoded) as Map<String, dynamic>;
+  return ForegroundSessionSettings(
+    preparationSeconds: json['preparationSeconds'] as int,
+    practiceMinutes: json['practiceMinutes'] as int?,
+    intervalMinutes: json['intervalMinutes'] as int?,
+    volume: json['volume'] as int,
+  );
+}
 
 @pragma('vm:entry-point')
 void meditationTaskCallback() {
@@ -14,26 +42,28 @@ void meditationTaskCallback() {
 }
 
 class MeditationTaskHandler extends TaskHandler {
+  static const _notificationChannel = MethodChannel('meditation_timer/session_notification');
+
   SessionController? _session;
   StreamSubscription<void>? _subscription;
   AudioPlayer? _audioPlayer;
+  String? _notificationState;
+  bool? _lastRunning;
+  bool _nativeNotificationAvailable = true;
 
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
-    final encoded = await FlutterForegroundTask.getData<String>(
-      key: _settingsKey,
-    );
-    if (encoded == null) {
+    final settings = await getForegroundSessionSettings();
+    if (settings == null) {
       await FlutterForegroundTask.stopService();
       return;
     }
 
-    final settings = jsonDecode(encoded) as Map<String, dynamic>;
     final session = SessionController(
-      preparationSeconds: settings['preparationSeconds'] as int,
-      practiceMinutes: settings['practiceMinutes'] as int?,
-      intervalMinutes: settings['intervalMinutes'] as int?,
-      volume: settings['volume'] as int,
+      preparationSeconds: settings.preparationSeconds,
+      practiceMinutes: settings.practiceMinutes,
+      intervalMinutes: settings.intervalMinutes,
+      volume: settings.volume,
       onSound: (sound, volume) => unawaited(_playSound(sound, volume)),
     );
     _session = session;
@@ -74,28 +104,80 @@ class MeditationTaskHandler extends TaskHandler {
       'running': session.running,
       'completed': session.completed,
     });
-    await FlutterForegroundTask.updateService(
-      foregroundTaskOptions: _taskOptions(session.running),
-      notificationTitle: 'Meditation Timer',
-      notificationText: session.notificationText,
-      notificationButtons: [
-        NotificationButton(
-          id: 'toggle',
-          text: session.running ? 'Pause' : 'Play',
-        ),
-      ],
-    );
+
+    final state = '${session.running}:${session.inPreparation}:${session.practiceElapsed.inHours}';
+    if (_nativeNotificationAvailable && _notificationState != state) {
+      try {
+        if (_lastRunning != null && _lastRunning != session.running) {
+          await FlutterForegroundTask.updateService(
+            foregroundTaskOptions: _taskOptions(session.running),
+          );
+        }
+        await _updateChronometer(session, reset: _notificationState == null);
+        _notificationState = state;
+        _lastRunning = session.running;
+        return;
+      } catch (error) {
+        debugPrint('Chronometer notification is unavailable: $error');
+        _nativeNotificationAvailable = false;
+      }
+    }
+
+    if (!_nativeNotificationAvailable) {
+      await FlutterForegroundTask.updateService(
+        foregroundTaskOptions: _taskOptions(session.running),
+        notificationTitle: 'Meditation Timer',
+        notificationText: session.notificationText,
+        notificationButtons: [
+          NotificationButton(
+            id: 'toggle',
+            text: session.running ? 'Pause' : 'Play',
+          ),
+        ],
+      );
+    }
+  }
+
+  Future<void> _updateChronometer(SessionController session, {required bool reset}) async {
+    final total = session.practiceMinutes;
+    final practiceElapsed = session.practiceElapsed;
+    final inPreparation = session.inPreparation;
+    final timerMilliseconds = inPreparation
+        ? (session.preparation - session.elapsed).inMilliseconds
+        : practiceElapsed.inMilliseconds % Duration.millisecondsPerHour;
+    final useHours = !inPreparation &&
+        (total == null ? practiceElapsed.inSeconds >= 3600 : total > 60);
+    final hoursPrefix = useHours ? '${practiceElapsed.inHours.toString().padLeft(2, '0')}:' : '';
+    final initialTime = inPreparation
+        ? SessionController.formatClock(Duration(seconds: (timerMilliseconds / 1000).ceil()))
+        : SessionController.formatNotificationClock(Duration(milliseconds: timerMilliseconds));
+    final totalText = total == null
+        ? '∞'
+        : SessionController.formatNotificationClock(
+            Duration(minutes: total),
+            forceHours: total > 60,
+          );
+
+    await _notificationChannel.invokeMethod<void>('update', {
+      'running': session.running,
+      'inPreparation': inPreparation,
+      'timerMilliseconds': timerMilliseconds,
+      'initialTime': initialTime,
+      'hoursPrefix': hoursPrefix,
+      'totalText': totalText,
+      'reset': reset,
+    });
   }
 
   Future<void> _playSound(SessionSound sound, double volume) async {
     final assetName = switch (sound) {
       SessionSound.practiceStart => 'audio/1. High-Pitched Ding.mp3',
       SessionSound.interval => 'audio/2. Short Ding.mp3',
-      SessionSound.practiceEnd => 'audio/3. Metallic Echo Ding.mp3',
+      SessionSound.practiceEnd => 'audio/3. sfxmint-temple-bell-01.mp3',
     };
     final player = _audioPlayer ??= AudioPlayer();
     await player.stop();
-    await player.setVolume(volume);
+    await player.setVolume(1.0);
     await player.play(AssetSource(assetName));
   }
 

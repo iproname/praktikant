@@ -3,6 +3,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:meditation_timer/main.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeClock {
   _FakeClock() : now = DateTime(2026, 11, 6, 12);
@@ -54,6 +55,8 @@ Future<void> _advance(WidgetTester tester, _FakeClock clock, Duration duration) 
 }
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   testWidgets('counts down preparation, then counts practice up', (tester) async {
     final clock = _FakeClock();
     await _pumpSession(tester, clock, preparationSeconds: 30, practiceMinutes: 24, intervalMinutes: 12);
@@ -91,6 +94,10 @@ void main() {
 
     await _advance(tester, clock, const Duration(minutes: 61));
     expect(find.text('01:07:00'), findsOneWidget);
+    expect(_ringPainter(tester).progress, closeTo(7 / 60, 0.001));
+
+    await _advance(tester, clock, const Duration(minutes: 60));
+    expect(find.text('02:07:00'), findsOneWidget);
     expect(_ringPainter(tester).progress, closeTo(7 / 60, 0.001));
   });
 
@@ -144,13 +151,22 @@ void main() {
   testWidgets('interval bell holes on the infinite ring follow the one-hour scale', (tester) async {
     final clock = _FakeClock();
     await _pumpSession(tester, clock, practiceMinutes: null, intervalMinutes: 12);
-    expect(_ringPainter(tester).bellHoles, [0.2, 0.4, 0.6, 0.8]);
+    expect(_ringPainter(tester).bellHoles, [0.2, 0.4, 0.6, 0.8, 1.0]);
   });
 
   testWidgets('infinite ring with a one-hour bell gets a hole at the top', (tester) async {
     final clock = _FakeClock();
     await _pumpSession(tester, clock, practiceMinutes: null, intervalMinutes: 60);
-    expect(_ringPainter(tester).bellHoles, [0]);
+    expect(_ringPainter(tester).bellHoles, [1.0]);
+  });
+
+  testWidgets('infinite ring shifts bell holes to the current hour', (tester) async {
+    final clock = _FakeClock();
+    await _pumpSession(tester, clock, practiceMinutes: null, intervalMinutes: 24);
+    expect(_ringPainter(tester).bellHoles, [0.4, 0.8]);
+
+    await _advance(tester, clock, const Duration(minutes: 61));
+    expect(_ringPainter(tester).bellHoles, [0.2, 0.6, 1.0]);
   });
 
   testWidgets('pause freezes countdown and resume continues from the same point', (tester) async {
@@ -228,7 +244,7 @@ void main() {
     expect(sounds, [SessionSound.practiceStart, SessionSound.interval, SessionSound.practiceEnd]);
   });
 
-  testWidgets('zero volume mutes all session sounds', (tester) async {
+  testWidgets('sound events still fire at zero so current system volume applies', (tester) async {
     final clock = _FakeClock();
     final sounds = <SessionSound>[];
     await _pumpSession(
@@ -240,8 +256,14 @@ void main() {
       onSound: (sound, _) => sounds.add(sound),
     );
 
-    await _advance(tester, clock, const Duration(minutes: 25));
-    expect(sounds, isEmpty);
+    await _advance(tester, clock, const Duration(minutes: 12));
+    await _advance(tester, clock, const Duration(minutes: 12));
+    await _advance(tester, clock, const Duration(minutes: 1));
+    expect(sounds, [
+      SessionSound.practiceStart,
+      SessionSound.interval,
+      SessionSound.practiceEnd,
+    ]);
   });
 
   testWidgets('play on main screen opens session and back arrow returns', (tester) async {
@@ -255,12 +277,13 @@ void main() {
     await tester.pump();
     await tester.tap(playButton);
     await tester.pump();
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // По умолчанию Preparation = 30 sec, Practice = 24 min.
+    // По умолчанию Preparation = 30 sec, Practice = 12 min.
     final session = find.byType(SessionScreen);
     expect(find.descendant(of: session, matching: find.text('00:30')), findsOneWidget);
-    expect(find.descendant(of: session, matching: find.text('24 min')), findsOneWidget);
+    expect(find.descendant(of: session, matching: find.text('12 min')), findsOneWidget);
 
     await tester.tap(_svg('assets/images/back_arrow.svg'));
     await tester.pump();

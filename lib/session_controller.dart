@@ -60,9 +60,12 @@ class SessionController {
 
   double get progress {
     if (completed) return 0;
+    if (practiceMinutes == null) {
+      const hourMilliseconds = Duration.millisecondsPerHour;
+      return (practiceElapsed.inMilliseconds % hourMilliseconds) / hourMilliseconds;
+    }
     final fraction =
         practiceElapsed.inMilliseconds / (ringTotalMinutes * 60000);
-    if (practiceMinutes == null) return fraction % 1.0;
     return fraction.clamp(0.0, 1.0);
   }
 
@@ -71,11 +74,24 @@ class SessionController {
     if (bell == null || bell <= 0) return const [];
     final total = ringTotalMinutes;
     final holes = <double>[];
+    if (practiceMinutes == null) {
+      const hourMilliseconds = Duration.millisecondsPerHour;
+      final elapsedMilliseconds = practiceElapsed.inMilliseconds;
+      final hourStart = elapsedMilliseconds == 0
+          ? 0
+          : ((elapsedMilliseconds - 1) ~/ hourMilliseconds) * hourMilliseconds;
+      for (var minutes = bell;
+          minutes * 60000 <= hourStart + hourMilliseconds;
+          minutes += bell) {
+        final eventMilliseconds = minutes * 60000;
+        if (eventMilliseconds > hourStart) {
+          holes.add((eventMilliseconds - hourStart) / hourMilliseconds);
+        }
+      }
+      return holes;
+    }
     for (var minutes = bell; minutes < total; minutes += bell) {
       holes.add(minutes / total);
-    }
-    if (practiceMinutes == null && bell >= total) {
-      holes.add(0);
     }
     return holes;
   }
@@ -210,7 +226,6 @@ class SessionController {
   }
 
   void _playSound(SessionSound sound) {
-    if (volume == 0) return;
     onSound?.call(sound, volume / 10);
   }
 
