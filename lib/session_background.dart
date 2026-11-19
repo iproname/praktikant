@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
 import 'session_controller.dart';
+import 'sound_settings.dart';
 
 const _settingsKey = 'active_session_settings';
 
@@ -16,12 +17,14 @@ class ForegroundSessionSettings {
     required this.practiceMinutes,
     required this.intervalMinutes,
     required this.volume,
+    required this.soundSelections,
   });
 
   final int preparationSeconds;
   final int? practiceMinutes;
   final int? intervalMinutes;
   final int volume;
+  final Map<SoundEvent, int> soundSelections;
 }
 
 Future<ForegroundSessionSettings?> getForegroundSessionSettings() async {
@@ -33,6 +36,7 @@ Future<ForegroundSessionSettings?> getForegroundSessionSettings() async {
     practiceMinutes: json['practiceMinutes'] as int?,
     intervalMinutes: json['intervalMinutes'] as int?,
     volume: json['volume'] as int,
+    soundSelections: decodeSoundSelections(json),
   );
 }
 
@@ -47,6 +51,7 @@ class MeditationTaskHandler extends TaskHandler {
   SessionController? _session;
   StreamSubscription<void>? _subscription;
   AudioPlayer? _audioPlayer;
+  Map<SoundEvent, int> _soundSelections = defaultSoundSelectionMap();
   String? _notificationState;
   bool? _lastRunning;
   bool _nativeNotificationAvailable = true;
@@ -58,6 +63,7 @@ class MeditationTaskHandler extends TaskHandler {
       await FlutterForegroundTask.stopService();
       return;
     }
+    _soundSelections = Map.of(settings.soundSelections);
 
     final session = SessionController(
       preparationSeconds: settings.preparationSeconds,
@@ -113,7 +119,7 @@ class MeditationTaskHandler extends TaskHandler {
       'completed': session.completed,
     });
 
-    final state = '${session.running}:${session.inPreparation}:${session.practiceElapsed.inHours}';
+    final state = '${session.running}:${session.inPreparation}:${session.elapsed.inSeconds}';
     if (_nativeNotificationAvailable && _notificationState != state) {
       try {
         if (_lastRunning != null && _lastRunning != session.running) {
@@ -126,7 +132,7 @@ class MeditationTaskHandler extends TaskHandler {
         _lastRunning = session.running;
         return;
       } catch (error) {
-        debugPrint('Chronometer notification is unavailable: $error');
+        debugPrint('Notification update is unavailable: $error');
         _nativeNotificationAvailable = false;
       }
     }
@@ -182,15 +188,17 @@ class MeditationTaskHandler extends TaskHandler {
   }
 
   Future<void> _playSound(SessionSound sound, double volume) async {
-    final assetName = switch (sound) {
-      SessionSound.practiceStart => 'audio/1. High-Pitched Ding.mp3',
-      SessionSound.interval => 'audio/2. Short Ding.mp3',
-      SessionSound.practiceEnd => 'audio/3. sfxmint-temple-bell-01.mp3',
+    final event = switch (sound) {
+      SessionSound.practiceStart => SoundEvent.preparation,
+      SessionSound.interval => SoundEvent.intervalBell,
+      SessionSound.practiceEnd => SoundEvent.practice,
     };
+    final assetName = soundAssetFor(_soundSelections, event);
+    if (assetName == null) return;
     final player = _audioPlayer ??= AudioPlayer();
     await player.stop();
     await player.setVolume(1.0);
-    await player.play(AssetSource(assetName));
+    await player.play(AssetSource('audio/$assetName'));
   }
 
   @override
@@ -215,6 +223,7 @@ Future<void> startForegroundSession({
   required int? practiceMinutes,
   required int? intervalMinutes,
   required int volume,
+  required Map<SoundEvent, int> soundSelections,
 }) async {
   if (await FlutterForegroundTask.checkNotificationPermission() !=
       NotificationPermission.granted) {
@@ -242,6 +251,7 @@ Future<void> startForegroundSession({
       'practiceMinutes': practiceMinutes,
       'intervalMinutes': intervalMinutes,
       'volume': volume,
+      ...encodeSoundSelections(soundSelections),
     }),
   );
 

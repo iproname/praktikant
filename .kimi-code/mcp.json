@@ -1,0 +1,12 @@
+{
+    "mcpServers":  {
+                       "serena":  {
+                                      "args":  [
+                                                   "start-mcp-server",
+                                                   "--project",
+                                                   "C:\\Projects\\meditation_timer"
+                                               ],
+                                      "command":  "C:\\Users\\Игорь\\.local\\bin\\serena.exe"
+                                  }
+                   }
+}

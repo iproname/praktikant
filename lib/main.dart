@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'session_background.dart';
 import 'session_controller.dart';
+import 'sound_settings.dart';
 import 'system_volume.dart';
 
 export 'session_controller.dart' show SessionSound;
@@ -62,8 +63,9 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
   final _bellIndices = <int?, int>{
     for (final practice in practiceValues) practice: 0,
   };
+  final Map<SoundEvent, int> _soundSelections = defaultSoundSelectionMap();
   int _volume = 4;
-  String _version = '0.1.2';
+  String _version = '0.2.3';
 
   late final Future<void> _settingsLoaded;
   final _menuLink = LayerLink();
@@ -144,6 +146,12 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
             _bellIndices[practice] = bellIndex;
           }
         }
+        for (final event in SoundEvent.values) {
+          final soundIndex = preferences.getInt(event.preferenceKey);
+          if (soundIndex != null) {
+            _soundSelections[event] = normalizeSoundIndex(soundIndex);
+          }
+        }
       });
     } catch (error) {
       debugPrint('Settings could not be loaded: $error');
@@ -158,6 +166,11 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
         preferences.setInt(_practiceKey, _practiceIndex),
         for (final practice in practiceValues)
           preferences.setInt(_bellPreferenceKey(practice), _bellIndices[practice] ?? 0),
+        for (final event in SoundEvent.values)
+          preferences.setInt(
+            event.preferenceKey,
+            normalizeSoundIndex(_soundSelections[event]),
+          ),
       ]);
     } catch (error) {
       debugPrint('Settings could not be saved: $error');
@@ -173,6 +186,21 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
     } catch (error) {
       debugPrint('App version could not be loaded: $error');
     }
+  }
+
+  Future<void> _openSoundMenu(SoundEvent event) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => _SoundSelectionMenu(
+        selectedIndex: normalizeSoundIndex(_soundSelections[event]),
+        onConfirm: (index) {
+          setState(() => _soundSelections[event] = index);
+          unawaited(_saveSettings());
+          Navigator.of(dialogContext).pop();
+        },
+      ),
+    );
   }
 
   Future<void> _loadSystemVolume() async {
@@ -219,6 +247,7 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
         practiceMinutes: settings.practiceMinutes,
         intervalMinutes: settings.intervalMinutes,
         volume: settings.volume,
+        soundSelections: settings.soundSelections,
         startNewSession: false,
       );
     } catch (error) {
@@ -236,6 +265,7 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
       practiceMinutes: practiceValues[_practiceIndex],
       intervalMinutes: _bellValues[_bellIndex],
       volume: _volume,
+      soundSelections: _soundSelections,
     );
   }
 
@@ -244,6 +274,7 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
     required int? practiceMinutes,
     required int? intervalMinutes,
     required int volume,
+    required Map<SoundEvent, int> soundSelections,
     bool startNewSession = true,
   }) {
     if (_sessionVisible) return;
@@ -257,6 +288,7 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
                 practiceMinutes: practiceMinutes,
                 intervalMinutes: intervalMinutes,
                 volume: volume,
+                soundSelections: soundSelections,
                 useForegroundService: _foregroundEnabled,
                 startNewSession: startNewSession,
               ),
@@ -327,6 +359,7 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
                 practiceIndex: _practiceIndex,
                 bellIndex: _bellIndex,
                 bellValues: _bellValues,
+                soundSelections: _soundSelections,
                 volume: _volume,
                 compact: compact,
                 onPreparationChanged: (value) {
@@ -334,6 +367,7 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
                   unawaited(_saveSettings());
                 },
                 onPracticeChanged: _changePractice,
+                onSoundMenuTap: _openSoundMenu,
                 onBellChanged: (value) {
                   setState(() => _bellIndex = value);
                   unawaited(_saveSettings());
@@ -453,16 +487,210 @@ class _AppMenu extends StatelessWidget {
       );
 }
 
+class _SoundSelectionMenu extends StatefulWidget {
+  const _SoundSelectionMenu({
+    required this.selectedIndex,
+    required this.onConfirm,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onConfirm;
+
+  @override
+  State<_SoundSelectionMenu> createState() => _SoundSelectionMenuState();
+}
+
+class _SoundSelectionMenuState extends State<_SoundSelectionMenu> {
+  late int _selectedIndex;
+  int? _playingIndex;
+  AudioPlayer? _previewPlayer;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedIndex = widget.selectedIndex;
+  }
+
+  Future<void> _stopPreview() async {
+    try {
+      await _previewPlayer?.stop();
+    } catch (error) {
+      debugPrint('Sound preview could not stop: $error');
+    }
+    if (mounted) setState(() => _playingIndex = null);
+  }
+
+  Future<void> _togglePreview(int index) async {
+    final assetName = soundOptionAssets[index];
+    if (assetName.isEmpty) return;
+    if (_playingIndex == index) {
+      await _stopPreview();
+      return;
+    }
+    await _stopPreview();
+    if (!mounted) return;
+
+    final player = _previewPlayer ??= AudioPlayer();
+    setState(() => _playingIndex = index);
+    try {
+      await player.stop();
+      await player.setVolume(1.0);
+      await player.play(AssetSource('audio/$assetName'));
+      await player.onPlayerComplete.first;
+    } catch (error) {
+      debugPrint('Sound preview could not play: $error');
+    } finally {
+      if (mounted && _playingIndex == index) {
+        setState(() => _playingIndex = null);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_previewPlayer?.dispose());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final maxHeight = MediaQuery.sizeOf(context).height - 80;
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: math.max(0, (MediaQuery.sizeOf(context).width - 300) / 2),
+        vertical: 40,
+      ),
+      child: Container(
+        width: 300,
+        constraints: BoxConstraints(maxHeight: math.max(0, maxHeight)),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.9),
+          borderRadius: BorderRadius.circular(15),
+          boxShadow: _AppShadows.card,
+        ),
+        child: Stack(
+          children: [
+            ListView.builder(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(0, 30, 0, 70),
+              itemCount: soundOptionLabels.length,
+              itemBuilder: (context, index) => SizedBox(
+                height: 40,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() => _selectedIndex = index),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 40,
+                        height: 40,
+                        child: index == _selectedIndex
+                            ? Center(
+                                child: SvgPicture.asset(
+                                  'assets/images/check.svg',
+                                  width: 10,
+                                  height: 8,
+                                ),
+                              )
+                            : null,
+                      ),
+                      Expanded(
+                        child: Text(soundOptionLabels[index], style: _TextStyles.soundMenuItem),
+                      ),
+                      if (index == 0)
+                        const SizedBox(width: 48, height: 40)
+                      else
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => unawaited(_togglePreview(index)),
+                          child: SizedBox(
+                            width: 48,
+                            height: 40,
+                            child: Center(
+                              child: _playingIndex == index
+                                  ? SvgPicture.asset(
+                                      'assets/images/stop.svg',
+                                      width: 10,
+                                      height: 10,
+                                    )
+                                  : SvgPicture.asset(
+                                      'assets/images/sound_play.svg',
+                                      width: 8,
+                                      height: 10,
+                                    ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                height: 70,
+                color: Colors.black.withValues(alpha: 0.9),
+              ),
+            ),
+            Positioned(
+              right: 20,
+              bottom: 17.5,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => Navigator.of(context).pop(),
+                    child: Container(
+                      height: 35,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      alignment: Alignment.center,
+                      child: const Text('Cancel', style: _TextStyles.soundMenuCancel),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => widget.onConfirm(_selectedIndex),
+                    child: Container(
+                      height: 35,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      child: const Text('Select', style: _TextStyles.soundMenuSelect),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _Settings extends StatelessWidget {
   const _Settings({
     required this.preparationIndex,
     required this.practiceIndex,
     required this.bellIndex,
     required this.bellValues,
+    required this.soundSelections,
     required this.volume,
     required this.compact,
     required this.onPreparationChanged,
     required this.onPracticeChanged,
+    required this.onSoundMenuTap,
     required this.onBellChanged,
     required this.onVolumeChanged,
   });
@@ -471,10 +699,12 @@ class _Settings extends StatelessWidget {
   final int practiceIndex;
   final int bellIndex;
   final List<int?> bellValues;
+  final Map<SoundEvent, int> soundSelections;
   final int volume;
   final bool compact;
   final ValueChanged<int> onPreparationChanged;
   final ValueChanged<int> onPracticeChanged;
+  final void Function(SoundEvent event) onSoundMenuTap;
   final ValueChanged<int> onBellChanged;
   final ValueChanged<int> onVolumeChanged;
 
@@ -486,11 +716,15 @@ class _Settings extends StatelessWidget {
       labels: _MeditationTimerScreenState.preparationValues.map((value) => '$value').toList(),
       selectedIndex: preparationIndex,
       thumbAsset: 'assets/images/slider_thumb_preparation.svg',
+      soundIndex: normalizeSoundIndex(soundSelections[SoundEvent.preparation]),
+      onSoundMenuTap: () => onSoundMenuTap(SoundEvent.preparation),
       onChanged: onPreparationChanged,
     );
     final interval = _IntervalBellCard(
       values: bellValues,
       selectedIndex: bellIndex,
+      soundIndex: normalizeSoundIndex(soundSelections[SoundEvent.intervalBell]),
+      onSoundMenuTap: () => onSoundMenuTap(SoundEvent.intervalBell),
       onChanged: onBellChanged,
     );
     final practice = _TimerSettingCard(
@@ -500,6 +734,8 @@ class _Settings extends StatelessWidget {
           .map((value) => value?.toString() ?? '∞')
           .toList(),
       selectedIndex: practiceIndex,
+      soundIndex: normalizeSoundIndex(soundSelections[SoundEvent.practice]),
+      onSoundMenuTap: () => onSoundMenuTap(SoundEvent.practice),
       onChanged: onPracticeChanged,
     );
 
@@ -550,6 +786,8 @@ class _TimerSettingCard extends StatelessWidget {
     required this.labels,
     required this.selectedIndex,
     required this.onChanged,
+    this.soundIndex,
+    this.onSoundMenuTap,
     this.thumbAsset = 'assets/images/slider_thumb.svg',
   });
 
@@ -558,6 +796,8 @@ class _TimerSettingCard extends StatelessWidget {
   final List<String> labels;
   final int selectedIndex;
   final ValueChanged<int> onChanged;
+  final int? soundIndex;
+  final VoidCallback? onSoundMenuTap;
   final String thumbAsset;
 
   @override
@@ -567,6 +807,15 @@ class _TimerSettingCard extends StatelessWidget {
           children: [
             Positioned(top: 18, left: 20, right: 20, child: Text(title, style: _TextStyles.label)),
             Positioned(top: 49, left: 20, right: 20, child: Text(value, style: _TextStyles.value)),
+            if (soundIndex != null && onSoundMenuTap != null)
+              Positioned(
+                top: 6,
+                right: 20,
+                child: _SoundBellButton(
+                  soundIndex: soundIndex!,
+                  onPressed: onSoundMenuTap!,
+                ),
+              ),
             Positioned(
               top: 99,
               left: 9.5,
@@ -587,11 +836,15 @@ class _IntervalBellCard extends StatelessWidget {
   const _IntervalBellCard({
     required this.values,
     required this.selectedIndex,
+    required this.soundIndex,
+    required this.onSoundMenuTap,
     required this.onChanged,
   });
 
   final List<int?> values;
   final int selectedIndex;
+  final int soundIndex;
+  final VoidCallback onSoundMenuTap;
   final ValueChanged<int> onChanged;
 
   @override
@@ -618,6 +871,11 @@ class _IntervalBellCard extends StatelessWidget {
                   ),
           ),
           Positioned(
+            top: 6,
+            right: 20,
+            child: _SoundBellButton(soundIndex: soundIndex, onPressed: onSoundMenuTap),
+          ),
+          Positioned(
             top: 99,
             left: 9.5,
             right: 9.5,
@@ -631,6 +889,35 @@ class _IntervalBellCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SoundBellButton extends StatelessWidget {
+  const _SoundBellButton({required this.soundIndex, required this.onPressed});
+
+  final int soundIndex;
+  final VoidCallback onPressed;
+
+  // Сдвиг оборачивает кнопку целиком вместе с зоной нажатия: иначе зона
+  // остаётся смещённой влево от пиктограммы.
+  @override
+  Widget build(BuildContext context) => Transform.translate(
+        offset: Offset(soundIndex == 0 ? 15 : 17, 0),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onPressed,
+          child: SizedBox(
+            width: 48,
+            height: 48,
+            child: Center(
+              child: SvgPicture.asset(
+                soundIndex == 0
+                    ? 'assets/images/bell_off.svg'
+                    : 'assets/images/bell.svg',
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 class _DiscreteSlider extends StatelessWidget {
@@ -877,6 +1164,7 @@ class SessionScreen extends StatefulWidget {
     required this.practiceMinutes,
     this.intervalMinutes,
     this.volume = 10,
+    this.soundSelections = defaultSoundSelections,
     this.onSound,
     this.useForegroundService = false,
     this.startNewSession = true,
@@ -887,6 +1175,7 @@ class SessionScreen extends StatefulWidget {
   final int? practiceMinutes;
   final int? intervalMinutes;
   final int volume;
+  final Map<SoundEvent, int> soundSelections;
   final void Function(SessionSound sound, double volume)? onSound;
   final bool useForegroundService;
   final bool startNewSession;
@@ -1017,6 +1306,7 @@ class _SessionScreenState extends State<SessionScreen> {
         practiceMinutes: widget.practiceMinutes,
         intervalMinutes: widget.intervalMinutes,
         volume: widget.volume,
+        soundSelections: widget.soundSelections,
       );
     } catch (error) {
       debugPrint('Foreground session could not start: $error');
@@ -1043,15 +1333,17 @@ class _SessionScreenState extends State<SessionScreen> {
   }
 
   Future<void> _playSound(SessionSound sound, double volume) async {
-    final assetName = switch (sound) {
-      SessionSound.practiceStart => 'audio/1. High-Pitched Ding.mp3',
-      SessionSound.interval => 'audio/2. Short Ding.mp3',
-      SessionSound.practiceEnd => 'audio/3. sfxmint-temple-bell-01.mp3',
+    final event = switch (sound) {
+      SessionSound.practiceStart => SoundEvent.preparation,
+      SessionSound.interval => SoundEvent.intervalBell,
+      SessionSound.practiceEnd => SoundEvent.practice,
     };
+    final assetName = soundAssetFor(widget.soundSelections, event);
+    if (assetName == null) return;
     final player = _audioPlayer ??= AudioPlayer();
     await player.stop();
     await player.setVolume(1.0);
-    await player.play(AssetSource(assetName));
+    await player.play(AssetSource('audio/$assetName'));
   }
 
   void _toggleRunning() {
@@ -1323,8 +1615,26 @@ class _AppSizes {
 }
 
 class _TextStyles {
-  static const title = TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w700, height: 1.2);
+  static const title = TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700, height: 1.2);
   static const label = TextStyle(color: _AppColors.mutedText, fontSize: 20, height: 1.2);
+  static const soundMenuItem = TextStyle(
+    color: Colors.white,
+    fontSize: 20,
+    fontWeight: FontWeight.w400,
+    height: 2.0,
+  );
+  static const soundMenuCancel = TextStyle(
+    color: Colors.white,
+    fontSize: 20,
+    fontWeight: FontWeight.w700,
+    height: 1.2,
+  );
+  static const soundMenuSelect = TextStyle(
+    color: Colors.black,
+    fontSize: 20,
+    fontWeight: FontWeight.w700,
+    height: 1.2,
+  );
   static const value = TextStyle(color: Colors.white, fontSize: 36, height: 1.2);
   static const prefix = TextStyle(color: _AppColors.mutedText, fontSize: 12, height: 1.2);
   static const tick = TextStyle(color: _AppColors.mutedText, fontSize: 12, height: 1.2);

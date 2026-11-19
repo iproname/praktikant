@@ -136,12 +136,6 @@ class SessionNotificationPlugin : FlutterPlugin, MethodChannel.MethodCallHandler
         val totalText = call.argument<String>("totalText") ?: "∞"
 
         updateMediaSession(running)
-        val now = System.currentTimeMillis()
-        val chronometerBase = if (inPreparation) {
-            now + timerMilliseconds
-        } else {
-            now - timerMilliseconds
-        }
         val displayedTime = if (completed) totalText else "$hoursPrefix$initialTime"
         val toggleAction = NotificationCompat.Action.Builder(
             if (running) R.drawable.ic_notification_pause else R.drawable.ic_notification_play,
@@ -164,9 +158,7 @@ class SessionNotificationPlugin : FlutterPlugin, MethodChannel.MethodCallHandler
             .addAction(toggleAction)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setShowWhen(running)
-            .setWhen(chronometerBase)
-            .setUsesChronometer(running)
+            .setShowWhen(false)
             .setDeleteIntent(dismissedIntent())
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .apply {
@@ -175,11 +167,6 @@ class SessionNotificationPlugin : FlutterPlugin, MethodChannel.MethodCallHandler
                 }
             }
             .build()
-            .apply {
-                if (running && inPreparation && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    extras.putBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, true)
-                }
-            }
 
         NotificationManagerCompat.from(context).notify(SERVICE_ID, notification)
     }
