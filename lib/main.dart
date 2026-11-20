@@ -65,7 +65,7 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
   };
   final Map<SoundEvent, int> _soundSelections = defaultSoundSelectionMap();
   int _volume = 4;
-  String _version = '0.2.3';
+  String _version = '0.2.4';
 
   late final Future<void> _settingsLoaded;
   final _menuLink = LayerLink();
@@ -193,6 +193,7 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => _SoundSelectionMenu(
+        title: event.menuTitle,
         selectedIndex: normalizeSoundIndex(_soundSelections[event]),
         onConfirm: (index) {
           setState(() => _soundSelections[event] = index);
@@ -489,10 +490,12 @@ class _AppMenu extends StatelessWidget {
 
 class _SoundSelectionMenu extends StatefulWidget {
   const _SoundSelectionMenu({
+    required this.title,
     required this.selectedIndex,
     required this.onConfirm,
   });
 
+  final String title;
   final int selectedIndex;
   final ValueChanged<int> onConfirm;
 
@@ -575,7 +578,7 @@ class _SoundSelectionMenuState extends State<_SoundSelectionMenu> {
           children: [
             ListView.builder(
               shrinkWrap: true,
-              padding: const EdgeInsets.fromLTRB(0, 30, 0, 70),
+              padding: const EdgeInsets.fromLTRB(0, 90, 0, 70),
               itemCount: soundOptionLabels.length,
               itemBuilder: (context, index) => SizedBox(
                 height: 40,
@@ -626,6 +629,29 @@ class _SoundSelectionMenuState extends State<_SoundSelectionMenu> {
                         ),
                     ],
                   ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: Container(
+                height: 70,
+                color: Colors.black.withValues(alpha: 0.9),
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      widget.title,
+                      textAlign: TextAlign.center,
+                      style: _TextStyles.soundMenuTitle,
+                    ),
+                    const SizedBox(height: 10),
+                    Container(height: 1.5, color: _AppColors.activeTrack),
+                  ],
                 ),
               ),
             ),
@@ -1623,13 +1649,18 @@ class _TextStyles {
     fontWeight: FontWeight.w400,
     height: 2.0,
   );
-  static const soundMenuCancel = TextStyle(
+  static const soundMenuTitle = TextStyle(
     color: Colors.white,
     fontSize: 20,
     fontWeight: FontWeight.w700,
     height: 1.2,
   );
-  static const soundMenuSelect = TextStyle(
+  static const soundMenuCancel = TextStyle(
+    color: Colors.white,
+    fontSize: 20,
+    fontWeight: FontWeight.w700,
+    height: 1.2,
+  );  static const soundMenuSelect = TextStyle(
     color: Colors.black,
     fontSize: 20,
     fontWeight: FontWeight.w700,

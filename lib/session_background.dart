@@ -53,7 +53,6 @@ class MeditationTaskHandler extends TaskHandler {
   AudioPlayer? _audioPlayer;
   Map<SoundEvent, int> _soundSelections = defaultSoundSelectionMap();
   String? _notificationState;
-  bool? _lastRunning;
   bool _nativeNotificationAvailable = true;
 
   @override
@@ -119,29 +118,36 @@ class MeditationTaskHandler extends TaskHandler {
       'completed': session.completed,
     });
 
-    final state = '${session.running}:${session.inPreparation}:${session.elapsed.inSeconds}';
-    if (_nativeNotificationAvailable && _notificationState != state) {
+    // Живое время показывает нативный хронометр, поэтому уведомление
+    // пересобирается только при смене фазы, а не каждую секунду.
+    // В фолбэке хронометра нет — там текст со временем обновляется по секундам.
+    final state = _nativeNotificationAvailable
+        ? session.notificationStateKey
+        : '${session.notificationStateKey}:${session.elapsed.inSeconds}';
+    if (_notificationState == state) return;
+    _notificationState = state;
+    try {
+      if (_nativeNotificationAvailable) {
+        await _updateNotification(session);
+      } else {
+        await _updatePluginNotification(session);
+      }
+    } catch (error) {
+      debugPrint('Notification update is unavailable: $error');
+      _nativeNotificationAvailable = false;
       try {
-        if (_lastRunning != null && _lastRunning != session.running) {
-          await FlutterForegroundTask.updateService(
-            foregroundTaskOptions: _taskOptions(session.running),
-          );
-        }
-        await _updateChronometer(session, reset: _notificationState == null);
-        _notificationState = state;
-        _lastRunning = session.running;
-        return;
-      } catch (error) {
-        debugPrint('Notification update is unavailable: $error');
-        _nativeNotificationAvailable = false;
+        await _updatePluginNotification(session);
+      } catch (fallbackError) {
+        debugPrint('Notification fallback is unavailable: $fallbackError');
       }
     }
+  }
 
-    if (!_nativeNotificationAvailable) {
-      await FlutterForegroundTask.updateService(
+  Future<void> _updatePluginNotification(SessionController session) =>
+      FlutterForegroundTask.updateService(
         foregroundTaskOptions: _taskOptions(session.running),
         notificationTitle: 'Meditation Timer',
-        notificationText: session.notificationText,
+        notificationText: session.textNotificationText,
         notificationButtons: [
           NotificationButton(
             id: 'toggle',
@@ -149,41 +155,15 @@ class MeditationTaskHandler extends TaskHandler {
           ),
         ],
       );
-    }
-  }
 
-  Future<void> _updateChronometer(SessionController session, {required bool reset}) async {
-    final total = session.practiceMinutes;
-    final practiceElapsed = session.practiceElapsed;
-    final inPreparation = session.inPreparation;
-    final completed = !inPreparation && session.completed;
-    final timerMilliseconds = inPreparation
-        ? (session.preparation - session.elapsed).inMilliseconds
-        : practiceElapsed.inMilliseconds % Duration.millisecondsPerHour;
-    final useHours = !completed && !inPreparation &&
-        (total == null ? practiceElapsed.inSeconds >= 3600 : total > 60);
-    final hoursPrefix = useHours ? '${practiceElapsed.inHours.toString().padLeft(2, '0')}:' : '';
-    final initialTime = inPreparation
-        ? SessionController.formatClock(Duration(seconds: (timerMilliseconds / 1000).ceil()))
-        : completed && total != null
-            ? SessionController.formatNotificationClock(Duration(minutes: total))
-            : SessionController.formatNotificationClock(Duration(milliseconds: timerMilliseconds));
-    final totalText = total == null
-        ? '∞'
-        : SessionController.formatNotificationClock(
-            Duration(minutes: total),
-            forceHours: total > 60,
-          );
+  Future<void> _updateNotification(SessionController session) async {
+    final chronometerBase = session.chronometerBase(DateTime.now());
 
     await _notificationChannel.invokeMethod<void>('update', {
       'running': session.running,
-      'completed': completed,
-      'inPreparation': inPreparation,
-      'timerMilliseconds': timerMilliseconds,
-      'initialTime': initialTime,
-      'hoursPrefix': hoursPrefix,
-      'totalText': totalText,
-      'reset': reset,
+      'inPreparation': session.inPreparation,
+      'text': session.notificationText,
+      'chronometerBase': chronometerBase?.millisecondsSinceEpoch,
     });
   }
 
@@ -255,15 +235,9 @@ Future<void> startForegroundSession({
     }),
   );
 
-  final totalText = practiceMinutes == null
-      ? '∞'
-      : SessionController.formatNotificationClock(
-          Duration(minutes: practiceMinutes),
-          forceHours: practiceMinutes > 60,
-        );
   final initialText = preparationSeconds > 0
-      ? SessionController.formatClock(Duration(seconds: preparationSeconds))
-      : '00:00 / $totalText';
+      ? SessionController.preparationLabel(preparationSeconds)
+      : SessionController.practiceLabel(practiceMinutes);
   final isRunning = await FlutterForegroundTask.isRunningService;
   final result = await (isRunning
       ? FlutterForegroundTask.restartService()

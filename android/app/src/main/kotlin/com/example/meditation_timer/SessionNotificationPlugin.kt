@@ -128,15 +128,11 @@ class SessionNotificationPlugin : FlutterPlugin, MethodChannel.MethodCallHandler
 
     private fun updateNotification(call: MethodCall) {
         val running = call.argument<Boolean>("running") ?: true
-        val completed = call.argument<Boolean>("completed") ?: false
         val inPreparation = call.argument<Boolean>("inPreparation") ?: false
-        val timerMilliseconds = call.argument<Number>("timerMilliseconds")?.toLong() ?: 0L
-        val initialTime = call.argument<String>("initialTime") ?: "00:00"
-        val hoursPrefix = call.argument<String>("hoursPrefix").orEmpty()
-        val totalText = call.argument<String>("totalText") ?: "∞"
+        val text = call.argument<String>("text") ?: "Practice (∞)"
+        val chronometerBase = call.argument<Number>("chronometerBase")?.toLong()
 
         updateMediaSession(running)
-        val displayedTime = if (completed) totalText else "$hoursPrefix$initialTime"
         val toggleAction = NotificationCompat.Action.Builder(
             if (running) R.drawable.ic_notification_pause else R.drawable.ic_notification_play,
             if (running) "Pause" else "Play",
@@ -153,12 +149,14 @@ class SessionNotificationPlugin : FlutterPlugin, MethodChannel.MethodCallHandler
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_praktikant)
             .setContentTitle("Meditation Timer")
-            .setContentText("$displayedTime / $totalText")
+            .setContentText(text)
             .setContentIntent(contentIntent)
             .addAction(toggleAction)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setShowWhen(false)
+            .setShowWhen(chronometerBase != null)
+            .setWhen(chronometerBase ?: System.currentTimeMillis())
+            .setUsesChronometer(chronometerBase != null)
             .setDeleteIntent(dismissedIntent())
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .apply {
@@ -167,6 +165,11 @@ class SessionNotificationPlugin : FlutterPlugin, MethodChannel.MethodCallHandler
                 }
             }
             .build()
+            .apply {
+                if (chronometerBase != null && inPreparation && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    extras.putBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, true)
+                }
+            }
 
         NotificationManagerCompat.from(context).notify(SERVICE_ID, notification)
     }

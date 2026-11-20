@@ -105,22 +105,58 @@ class SessionController {
     return formatClock(practiceElapsed);
   }
 
+  /// Текст уведомления: фаза и общее время. Текущее время показывает
+  /// системный хронометр в шапке уведомления, поэтому текст меняется
+  /// только при смене фазы. На паузе хронометр скрыт — замершее время
+  /// остаётся в теле, иначе оно пропало бы с экрана.
   String get notificationText {
-    if (inPreparation) return timeText;
-    final total = practiceMinutes;
-    final useHours = total == null
-        ? practiceElapsed.inSeconds >= 3600
-        : total > 60;
-    final elapsedLabel = formatNotificationClock(
-      practiceElapsed,
-      forceHours: useHours,
-    );
-    if (total == null) return '$elapsedLabel / ∞';
-    final totalLabel = formatNotificationClock(
-      Duration(minutes: total),
-      forceHours: useHours,
-    );
-    return '$elapsedLabel / $totalLabel';
+    if (completed) return practiceLabel(practiceMinutes);
+    if (inPreparation) {
+      return running
+          ? preparationLabel(preparationSeconds)
+          : 'Paused $timeText (${formatClock(preparation)})';
+    }
+    return running
+        ? practiceLabel(practiceMinutes)
+        : 'Paused $timeText (${practiceTotalLabel(practiceMinutes)})';
+  }
+
+  static String preparationLabel(int preparationSeconds) =>
+      'Preparation (${formatClock(Duration(seconds: preparationSeconds))})';
+
+  static String practiceLabel(int? practiceMinutes) =>
+      'Practice (${practiceTotalLabel(practiceMinutes)})';
+
+  static String practiceTotalLabel(int? practiceMinutes) => practiceMinutes == null
+      ? '∞'
+      : formatNotificationClock(
+          Duration(minutes: practiceMinutes),
+          forceHours: practiceMinutes > 60,
+        );
+
+  /// Текст для фолбэка без нативного хронометра: текущее время в теле.
+  String get textNotificationText {
+    if (completed) return practiceLabel(practiceMinutes);
+    if (inPreparation) {
+      return running
+          ? 'Preparation $timeText (${formatClock(preparation)})'
+          : 'Paused $timeText (${formatClock(preparation)})';
+    }
+    final total = practiceTotalLabel(practiceMinutes);
+    return running ? 'Practice $timeText ($total)' : 'Paused $timeText ($total)';
+  }
+
+  /// Ключ состояния уведомления. Меняется только при смене фазы, поэтому
+  /// уведомление пересобирается 2–4 раза за практику, а не каждую секунду.
+  String get notificationStateKey => '$running:$inPreparation:$completed';
+
+  /// Опорное время нативного хронометра: система сама тикает от него
+  /// раз в секунду. При подготовке счёт идёт вниз, в практике — вверх;
+  /// на паузе и после завершения хронометр не нужен.
+  DateTime? chronometerBase(DateTime now) {
+    if (!running) return null;
+    if (inPreparation) return now.add(preparation - elapsed);
+    return now.subtract(practiceElapsed);
   }
 
   static String formatNotificationClock(

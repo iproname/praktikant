@@ -6,6 +6,12 @@ extension SoundEventKeys on SoundEvent {
         SoundEvent.intervalBell => 'sound_interval_bell_index',
         SoundEvent.practice => 'sound_practice_index',
       };
+
+  String get menuTitle => switch (this) {
+        SoundEvent.preparation => 'Start sound',
+        SoundEvent.intervalBell => 'Interval sound',
+        SoundEvent.practice => 'End sound',
+      };
 }
 
 const soundOptionLabels = <String>[

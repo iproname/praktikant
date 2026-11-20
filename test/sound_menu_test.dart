@@ -104,6 +104,26 @@ void main() {
     expect(find.text('None'), findsOneWidget);
   });
 
+  testWidgets('each bell opens its own menu title with a guard area', (tester) async {
+    await _pumpMainScreen(tester);
+
+    const titles = ['Start sound', 'Interval sound', 'End sound'];
+    for (var index = 0; index < titles.length; index++) {
+      await tester.tap(_bellIcon().at(index));
+      await tester.pumpAndSettle();
+
+      final list = tester.getRect(find.byType(ListView));
+      final title = tester.getRect(find.text(titles[index]));
+      final firstItem = tester.getRect(find.text('None'));
+
+      expect(title.center.dy - list.top, closeTo(29.25, 1));
+      expect(firstItem.top - list.top, closeTo(90, 0.5));
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    }
+  });
+
   testWidgets('None switches the card icon to a muted bell only after Select', (tester) async {
     await _pumpMainScreen(tester);
 
