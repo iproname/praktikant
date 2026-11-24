@@ -270,7 +270,7 @@ Sounds:
 
 \- flutter test — все тесты пройдены (27 шт.).
 
-\- Android release APK для ARM64 — успешно собран: `build/app/outputs/flutter-apk/app-release.apk` (19,9 МБ, версия 0.2.3).
+\- Android release APK для ARM64 — успешно собран: `build/app/outputs/flutter-apk/app-release.apk` (19,9 МБ, версия 0.2.4, versionCode 2).
 
 
 

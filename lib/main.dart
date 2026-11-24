@@ -689,7 +689,7 @@ class _SoundSelectionMenuState extends State<_SoundSelectionMenu> {
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: _AppColors.activeTrack,
                         borderRadius: BorderRadius.circular(15),
                       ),
                       child: const Text('Select', style: _TextStyles.soundMenuSelect),
