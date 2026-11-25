@@ -110,7 +110,7 @@ class SessionController {
   /// только при смене фазы. На паузе хронометр скрыт — замершее время
   /// остаётся в теле, иначе оно пропало бы с экрана.
   String get notificationText {
-    if (completed) return practiceLabel(practiceMinutes);
+    if (completed) return 'Finished (${practiceTotalLabel(practiceMinutes)})';
     if (inPreparation) {
       return running
           ? preparationLabel(preparationSeconds)
@@ -136,7 +136,7 @@ class SessionController {
 
   /// Текст для фолбэка без нативного хронометра: текущее время в теле.
   String get textNotificationText {
-    if (completed) return practiceLabel(practiceMinutes);
+    if (completed) return 'Finished (${practiceTotalLabel(practiceMinutes)})';
     if (inPreparation) {
       return running
           ? 'Preparation $timeText (${formatClock(preparation)})'

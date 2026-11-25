@@ -99,7 +99,7 @@ void main() {
     expect(session.running, isFalse);
     expect(session.completed, isTrue);
     expect(session.practiceElapsed, const Duration(minutes: 6));
-    expect(session.notificationText, 'Practice (06:00)');
+    expect(session.notificationText, 'Finished (06:00)');
     expect(sounds, [SessionSound.practiceStart, SessionSound.practiceEnd]);
 
     session.toggle();

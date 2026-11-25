@@ -192,7 +192,7 @@ class MeditationTaskHandler extends TaskHandler {
 
 ForegroundTaskOptions _taskOptions(bool running) => ForegroundTaskOptions(
   eventAction: ForegroundTaskEventAction.nothing(),
-  allowWakeLock: running,
+  allowWakeLock: false,
   allowWifiLock: false,
   allowAutoRestart: false,
   stopWithTask: false,
