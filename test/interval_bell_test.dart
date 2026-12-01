@@ -16,7 +16,7 @@ int? _selectedBell(WidgetTester tester) {
   final dynamic card = tester.widget<Widget>(find.byWidgetPredicate(
     (w) => w.runtimeType.toString() == '_IntervalBellCard',
   ));
-  return card.values[card.selectedIndex] as int?;
+  return card.selectedValue as int?;
 }
 
 Future<void> _tapPractice(WidgetTester tester, double fraction) async {

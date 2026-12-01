@@ -52,16 +52,21 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
   static const preparationValues = [0, 15, 30, 45, 60, 75];
   static const practiceValues = <int?>[6, 12, 24, 36, 48, 60, null];
 
-  static const _preparationKey = 'preparation_index';
-  static const _practiceKey = 'practice_index';
+  static const _preparationSecondsKey = 'preparation_seconds';
+  static const _practiceMinutesKey = 'practice_minutes';
+  static const _bellMinutesPrefix = 'bell_minutes_';
+  static const _legacyPreparationKey = 'preparation_index';
+  static const _legacyPracticeKey = 'practice_index';
 
   static String _bellPreferenceKey(int? practice) =>
       'bell_index_${practice ?? 'infinite'}';
+  static String _bellMinutesKey(int? practice) =>
+      '$_bellMinutesPrefix${practice ?? 'infinite'}';
 
-  int _preparationIndex = 2;
-  int _practiceIndex = 1;
-  final _bellIndices = <int?, int>{
-    for (final practice in practiceValues) practice: 0,
+  int _preparationSeconds = 30;
+  int? _practiceMinutes = 12;
+  final _bellSelections = <int?, int?>{
+    for (final practice in practiceValues) practice: null,
   };
   final Map<SoundEvent, int> _soundSelections = defaultSoundSelectionMap();
   int _volume = 4;
@@ -71,36 +76,37 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
   final _menuLink = LayerLink();
   OverlayEntry? _menuEntry;
 
-  int? get _practiceMinutes => practiceValues[_practiceIndex];
+  int get _maxIntervalMinutes {
+    final practice = _practiceMinutes;
+    return practice == null ? 60 : (practice - 1).clamp(0, 60);
+  }
 
-  int get _bellIndex => _bellIndices[_practiceMinutes] ?? 0;
-  set _bellIndex(int value) => _bellIndices[_practiceMinutes] = value;
+  int? get _intervalMinutes {
+    final minutes = _bellSelections[_practiceMinutes];
+    if (minutes == null || minutes <= _maxIntervalMinutes) return minutes;
+    return _maxIntervalMinutes == 0 ? null : _maxIntervalMinutes;
+  }
 
   List<int?> get _bellValues => _bellValuesFor(_practiceMinutes);
 
   static List<int?> _bellValuesFor(int? practiceMinutes) {
-    switch (practiceMinutes) {
-      case 6:
-        return [null];
-      case 12:
-        return [null, 6];
-      case 24:
-        return [null, 12];
-      case 36:
-        return [null, 12, 24];
-      case 48:
-        return [null, 12, 24, 36];
-      case 60:
-        return [null, 12, 24, 36, 48];
-      case null:
-        return [null, 12, 24, 36, 48, 60];
-      default:
-        return [null];
+    if (practiceMinutes == 12) return [null, 6];
+    if (practiceMinutes == null || practiceMinutes > 60) {
+      return [null, 12, 24, 36, 48, 60];
     }
+    return [
+      null,
+      for (var minutes = 12; minutes < practiceMinutes; minutes += 12) minutes,
+    ];
   }
 
   void _changePractice(int index) {
-    setState(() => _practiceIndex = index);
+    setState(() => _practiceMinutes = practiceValues[index]);
+    unawaited(_saveSettings());
+  }
+
+  void _changeManualPractice(int minutes) {
+    setState(() => _practiceMinutes = minutes.clamp(1, 12 * 60));
     unawaited(_saveSettings());
   }
 
@@ -128,22 +134,44 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
   Future<void> _loadSettings() async {
     try {
       final preferences = await SharedPreferences.getInstance();
-      final preparationIndex = preferences.getInt(_preparationKey);
-      final practiceIndex = preferences.getInt(_practiceKey);
+      final preparationSeconds = preferences.getInt(_preparationSecondsKey);
+      final practiceMinutes = preferences.getInt(_practiceMinutesKey);
+      final preparationIndex = preferences.getInt(_legacyPreparationKey);
+      final practiceIndex = preferences.getInt(_legacyPracticeKey);
       if (!mounted) return;
       setState(() {
-        if (preparationIndex != null &&
+        if (preparationSeconds != null && preparationSeconds >= 0 && preparationSeconds <= 99) {
+          _preparationSeconds = preparationSeconds;
+        } else if (preparationIndex != null &&
             preparationIndex >= 0 &&
             preparationIndex < preparationValues.length) {
-          _preparationIndex = preparationIndex;
+          _preparationSeconds = preparationValues[preparationIndex];
         }
-        if (practiceIndex != null && practiceIndex >= 0 && practiceIndex < practiceValues.length) {
-          _practiceIndex = practiceIndex;
+        if (practiceMinutes == -1) {
+          _practiceMinutes = null;
+        } else if (practiceMinutes != null && practiceMinutes >= 1 && practiceMinutes <= 720) {
+          _practiceMinutes = practiceMinutes;
+        } else if (practiceIndex != null &&
+            practiceIndex >= 0 &&
+            practiceIndex < practiceValues.length) {
+          _practiceMinutes = practiceValues[practiceIndex];
+        }
+        for (final key in preferences.getKeys().where((key) => key.startsWith(_bellMinutesPrefix))) {
+          final suffix = key.substring(_bellMinutesPrefix.length);
+          final practice = suffix == 'infinite' ? null : int.tryParse(suffix);
+          if (suffix != 'infinite' && (practice == null || practice < 1 || practice > 720)) {
+            continue;
+          }
+          final minutes = preferences.getInt(key);
+          if (minutes != null && minutes >= 0 && minutes <= 60) {
+            _bellSelections[practice] = minutes == 0 ? null : minutes;
+          }
         }
         for (final practice in practiceValues) {
+          if (preferences.containsKey(_bellMinutesKey(practice))) continue;
           final bellIndex = preferences.getInt(_bellPreferenceKey(practice));
           if (bellIndex != null && bellIndex >= 0 && bellIndex < _bellValuesFor(practice).length) {
-            _bellIndices[practice] = bellIndex;
+            _bellSelections[practice] = _bellValuesFor(practice)[bellIndex];
           }
         }
         for (final event in SoundEvent.values) {
@@ -162,10 +190,10 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
     try {
       final preferences = await SharedPreferences.getInstance();
       await Future.wait([
-        preferences.setInt(_preparationKey, _preparationIndex),
-        preferences.setInt(_practiceKey, _practiceIndex),
-        for (final practice in practiceValues)
-          preferences.setInt(_bellPreferenceKey(practice), _bellIndices[practice] ?? 0),
+        preferences.setInt(_preparationSecondsKey, _preparationSeconds),
+        preferences.setInt(_practiceMinutesKey, _practiceMinutes ?? -1),
+        for (final entry in _bellSelections.entries)
+          preferences.setInt(_bellMinutesKey(entry.key), entry.value ?? 0),
         for (final event in SoundEvent.values)
           preferences.setInt(
             event.preferenceKey,
@@ -262,9 +290,9 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
     await _settingsLoaded;
     if (!mounted) return;
     _openSession(
-      preparationSeconds: preparationValues[_preparationIndex],
-      practiceMinutes: practiceValues[_practiceIndex],
-      intervalMinutes: _bellValues[_bellIndex],
+      preparationSeconds: _preparationSeconds,
+      practiceMinutes: _practiceMinutes,
+      intervalMinutes: _intervalMinutes,
       volume: _volume,
       soundSelections: _soundSelections,
     );
@@ -356,21 +384,34 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
               final compact = constraints.maxWidth < 360;
               final sidePadding = compact ? 20.0 : 30.0;
               final settings = _Settings(
-                preparationIndex: _preparationIndex,
-                practiceIndex: _practiceIndex,
-                bellIndex: _bellIndex,
+                preparationSeconds: _preparationSeconds,
+                practiceMinutes: _practiceMinutes,
+                intervalMinutes: _intervalMinutes,
                 bellValues: _bellValues,
                 soundSelections: _soundSelections,
                 volume: _volume,
                 compact: compact,
                 onPreparationChanged: (value) {
-                  setState(() => _preparationIndex = value);
+                  setState(() => _preparationSeconds = preparationValues[value]);
+                  unawaited(_saveSettings());
+                },
+                onManualPreparation: (value) {
+                  setState(() => _preparationSeconds = value.clamp(0, 99));
                   unawaited(_saveSettings());
                 },
                 onPracticeChanged: _changePractice,
+                onManualPractice: _changeManualPractice,
                 onSoundMenuTap: _openSoundMenu,
                 onBellChanged: (value) {
-                  setState(() => _bellIndex = value);
+                  setState(() => _bellSelections[_practiceMinutes] = _bellValues[value]);
+                  unawaited(_saveSettings());
+                },
+                onManualBell: (value) {
+                  setState(() {
+                    _bellSelections[_practiceMinutes] = value == 0 || _maxIntervalMinutes == 0
+                        ? null
+                        : value.clamp(1, _maxIntervalMinutes);
+                  });
                   unawaited(_saveSettings());
                 },
                 onVolumeChanged: _changeVolume,
@@ -705,64 +746,103 @@ class _SoundSelectionMenuState extends State<_SoundSelectionMenu> {
   }
 }
 
+double _sliderFraction(List<int?> values, int? value) {
+  if (value == null) return 1;
+  final numericValues = values.whereType<int>().toList();
+  if (numericValues.isEmpty || value <= numericValues.first) return 0;
+  if (value > numericValues.last) return 1;
+  for (var index = 1; index < numericValues.length; index++) {
+    final upper = numericValues[index];
+    if (value > upper) continue;
+    final lower = numericValues[index - 1];
+    final localFraction = (value - lower) / (upper - lower);
+    return (index - 1 + localFraction) / (values.length - 1);
+  }
+  return 1;
+}
+
+bool _sliderThumbVisible(List<int?> values, int? value) {
+  if (value == null) return true;
+  final numericValues = values.whereType<int>();
+  return numericValues.isEmpty || value <= numericValues.last;
+}
+
+String _practiceLabel(int? value) {
+  if (value == null) return '∞';
+  if (value <= 60) return '$value min';
+  return '${value ~/ 60} h ${value % 60} min';
+}
+
 class _Settings extends StatelessWidget {
   const _Settings({
-    required this.preparationIndex,
-    required this.practiceIndex,
-    required this.bellIndex,
+    required this.preparationSeconds,
+    required this.practiceMinutes,
+    required this.intervalMinutes,
     required this.bellValues,
     required this.soundSelections,
     required this.volume,
     required this.compact,
     required this.onPreparationChanged,
+    required this.onManualPreparation,
     required this.onPracticeChanged,
+    required this.onManualPractice,
     required this.onSoundMenuTap,
     required this.onBellChanged,
+    required this.onManualBell,
     required this.onVolumeChanged,
   });
 
-  final int preparationIndex;
-  final int practiceIndex;
-  final int bellIndex;
+  final int preparationSeconds;
+  final int? practiceMinutes;
+  final int? intervalMinutes;
   final List<int?> bellValues;
   final Map<SoundEvent, int> soundSelections;
   final int volume;
   final bool compact;
   final ValueChanged<int> onPreparationChanged;
+  final ValueChanged<int> onManualPreparation;
   final ValueChanged<int> onPracticeChanged;
+  final ValueChanged<int> onManualPractice;
   final void Function(SoundEvent event) onSoundMenuTap;
   final ValueChanged<int> onBellChanged;
+  final ValueChanged<int> onManualBell;
   final ValueChanged<int> onVolumeChanged;
 
   @override
   Widget build(BuildContext context) {
+    const preparationValues = _MeditationTimerScreenState.preparationValues;
+    const practiceValues = _MeditationTimerScreenState.practiceValues;
     final preparation = _TimerSettingCard(
       title: 'Preparation',
-      value: '${_MeditationTimerScreenState.preparationValues[preparationIndex]} sec',
-      labels: _MeditationTimerScreenState.preparationValues.map((value) => '$value').toList(),
-      selectedIndex: preparationIndex,
+      value: preparationSeconds == 0 ? 'Off' : '$preparationSeconds sec',
+      labels: preparationValues.map((value) => value == 0 ? 'Off' : '$value').toList(),
+      sliderFraction: _sliderFraction(preparationValues, preparationSeconds),
+      showSliderThumb: _sliderThumbVisible(preparationValues, preparationSeconds),
       thumbAsset: 'assets/images/slider_thumb_preparation.svg',
       soundIndex: normalizeSoundIndex(soundSelections[SoundEvent.preparation]),
       onSoundMenuTap: () => onSoundMenuTap(SoundEvent.preparation),
       onChanged: onPreparationChanged,
+      onManualSubmitted: onManualPreparation,
     );
     final interval = _IntervalBellCard(
       values: bellValues,
-      selectedIndex: bellIndex,
+      selectedValue: intervalMinutes,
       soundIndex: normalizeSoundIndex(soundSelections[SoundEvent.intervalBell]),
       onSoundMenuTap: () => onSoundMenuTap(SoundEvent.intervalBell),
       onChanged: onBellChanged,
+      onManualSubmitted: onManualBell,
     );
     final practice = _TimerSettingCard(
       title: 'Practice',
-      value: _practiceLabel(practiceIndex),
-      labels: _MeditationTimerScreenState.practiceValues
-          .map((value) => value?.toString() ?? '∞')
-          .toList(),
-      selectedIndex: practiceIndex,
+      value: _practiceLabel(practiceMinutes),
+      labels: practiceValues.map((value) => value?.toString() ?? '∞').toList(),
+      sliderFraction: _sliderFraction(practiceValues, practiceMinutes),
+      showSliderThumb: _sliderThumbVisible(practiceValues, practiceMinutes),
       soundIndex: normalizeSoundIndex(soundSelections[SoundEvent.practice]),
       onSoundMenuTap: () => onSoundMenuTap(SoundEvent.practice),
       onChanged: onPracticeChanged,
+      onManualSubmitted: onManualPractice,
+      manualPractice: true,
     );
 
     if (compact) {
@@ -798,48 +878,82 @@ class _Settings extends StatelessWidget {
       ],
     );
   }
-
-  String _practiceLabel(int index) {
-    final value = _MeditationTimerScreenState.practiceValues[index];
-    return value == null ? '∞' : '$value min';
-  }
 }
 
-class _TimerSettingCard extends StatelessWidget {
+class _TimerSettingCard extends StatefulWidget {
   const _TimerSettingCard({
     required this.title,
     required this.value,
     required this.labels,
-    required this.selectedIndex,
+    required this.sliderFraction,
     required this.onChanged,
+    this.showSliderThumb = true,
     this.soundIndex,
     this.onSoundMenuTap,
+    this.onManualSubmitted,
+    this.manualPractice = false,
     this.thumbAsset = 'assets/images/slider_thumb.svg',
   });
 
   final String title;
   final String value;
   final List<String> labels;
-  final int selectedIndex;
+  final double sliderFraction;
+  final bool showSliderThumb;
   final ValueChanged<int> onChanged;
   final int? soundIndex;
   final VoidCallback? onSoundMenuTap;
+  final ValueChanged<int>? onManualSubmitted;
+  final bool manualPractice;
   final String thumbAsset;
+
+  @override
+  State<_TimerSettingCard> createState() => _TimerSettingCardState();
+}
+
+class _TimerSettingCardState extends State<_TimerSettingCard> {
+  bool _editing = false;
+
+  void _submit(int value) {
+    setState(() => _editing = false);
+    widget.onManualSubmitted!(value);
+  }
 
   @override
   Widget build(BuildContext context) => _CardSurface(
         height: 154,
         child: Stack(
           children: [
-            Positioned(top: 18, left: 20, right: 20, child: Text(title, style: _TextStyles.label)),
-            Positioned(top: 49, left: 20, right: 20, child: Text(value, style: _TextStyles.value)),
-            if (soundIndex != null && onSoundMenuTap != null)
+            Positioned(top: 18, left: 20, right: 20, child: Text(widget.title, style: _TextStyles.label)),
+            Positioned(
+              top: 49,
+              left: 20,
+              right: 20,
+              child: _editing
+                  ? _ManualValueEditor(
+                      title: widget.title,
+                      practice: widget.manualPractice,
+                      onSubmitted: _submit,
+                    )
+                  : GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: widget.onManualSubmitted == null
+                          ? null
+                          : () => setState(() => _editing = true),
+                      child: Semantics(
+                        button: widget.onManualSubmitted != null,
+                        label: 'Edit ${widget.title}',
+                        child: Text(widget.value, style: _TextStyles.value),
+                      ),
+                    ),
+            ),
+            if (widget.soundIndex != null && widget.onSoundMenuTap != null)
               Positioned(
                 top: 6,
                 right: 20,
                 child: _SoundBellButton(
-                  soundIndex: soundIndex!,
-                  onPressed: onSoundMenuTap!,
+                  soundIndex: widget.soundIndex!,
+                  onPressed: widget.onSoundMenuTap!,
                 ),
               ),
             Positioned(
@@ -847,10 +961,11 @@ class _TimerSettingCard extends StatelessWidget {
               left: 9.5,
               right: 9.5,
               child: _DiscreteSlider(
-                labels: labels,
-                selectedIndex: selectedIndex,
-                thumbAsset: thumbAsset,
-                onChanged: onChanged,
+                labels: widget.labels,
+                fraction: widget.sliderFraction,
+                showThumb: widget.showSliderThumb,
+                thumbAsset: widget.thumbAsset,
+                onChanged: widget.onChanged,
               ),
             ),
           ],
@@ -858,24 +973,38 @@ class _TimerSettingCard extends StatelessWidget {
       );
 }
 
-class _IntervalBellCard extends StatelessWidget {
+class _IntervalBellCard extends StatefulWidget {
   const _IntervalBellCard({
     required this.values,
-    required this.selectedIndex,
+    required this.selectedValue,
     required this.soundIndex,
     required this.onSoundMenuTap,
     required this.onChanged,
+    required this.onManualSubmitted,
   });
 
   final List<int?> values;
-  final int selectedIndex;
+  final int? selectedValue;
   final int soundIndex;
   final VoidCallback onSoundMenuTap;
   final ValueChanged<int> onChanged;
+  final ValueChanged<int> onManualSubmitted;
+
+  @override
+  State<_IntervalBellCard> createState() => _IntervalBellCardState();
+}
+
+class _IntervalBellCardState extends State<_IntervalBellCard> {
+  bool _editing = false;
+
+  void _submit(int value) {
+    setState(() => _editing = false);
+    widget.onManualSubmitted(value);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final selectedValue = values[selectedIndex];
+    final selectedValue = widget.selectedValue;
     return _CardSurface(
       height: 154,
       child: Stack(
@@ -885,30 +1014,51 @@ class _IntervalBellCard extends StatelessWidget {
             top: 49,
             left: 20,
             right: 20,
-            child: selectedValue == null
-                ? Text('Off', style: _TextStyles.value)
-                : RichText(
-                    text: TextSpan(
-                      children: [
-                        const TextSpan(text: 'every', style: _TextStyles.prefix),
-                        TextSpan(text: ' $selectedValue min', style: _TextStyles.value),
-                      ],
+            child: _editing
+                ? _ManualValueEditor(
+                    title: 'Interval Bell',
+                    unit: 'min',
+                    onSubmitted: _submit,
+                  )
+                : GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _editing = true),
+                    child: Semantics(
+                      button: true,
+                      label: 'Edit Interval Bell',
+                      child: selectedValue == null
+                          ? Text('Off', style: _TextStyles.value)
+                          : RichText(
+                              text: TextSpan(
+                                children: [
+                                  const TextSpan(text: 'every', style: _TextStyles.prefix),
+                                  TextSpan(text: ' $selectedValue min', style: _TextStyles.value),
+                                ],
+                              ),
+                            ),
                     ),
                   ),
           ),
           Positioned(
             top: 6,
             right: 20,
-            child: _SoundBellButton(soundIndex: soundIndex, onPressed: onSoundMenuTap),
+            child: _SoundBellButton(soundIndex: widget.soundIndex, onPressed: widget.onSoundMenuTap),
           ),
           Positioned(
             top: 99,
             left: 9.5,
             right: 9.5,
             child: _DiscreteSlider(
-              labels: values.map((value) => value == null ? 'off' : '$value').toList(),
-              selectedIndex: selectedIndex,
-              onChanged: onChanged,
+              labels: widget.values.map((value) => value == null ? 'off' : '$value').toList(),
+              fraction: _sliderFraction(
+                widget.values.map((value) => value ?? 0).toList(),
+                selectedValue ?? 0,
+              ),
+              showThumb: _sliderThumbVisible(
+                widget.values.map((value) => value ?? 0).toList(),
+                selectedValue ?? 0,
+              ),
+              onChanged: widget.onChanged,
             ),
           ),
         ],
@@ -946,18 +1096,163 @@ class _SoundBellButton extends StatelessWidget {
       );
 }
 
+class _ManualValueEditor extends StatefulWidget {
+  const _ManualValueEditor({
+    required this.title,
+    required this.onSubmitted,
+    this.unit = 'sec',
+    this.practice = false,
+  });
+
+  final String title;
+  final String unit;
+  final bool practice;
+  final ValueChanged<int> onSubmitted;
+
+  @override
+  State<_ManualValueEditor> createState() => _ManualValueEditorState();
+}
+
+class _ManualValueEditorState extends State<_ManualValueEditor> {
+  late final TextEditingController _firstController;
+  late final TextEditingController _secondController;
+  late final FocusNode _firstFocus;
+  late final FocusNode _secondFocus;
+  bool _submitted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _firstController = TextEditingController();
+    _secondController = TextEditingController();
+    _firstFocus = FocusNode();
+    _secondFocus = FocusNode();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _firstFocus.requestFocus();
+    });
+  }
+
+  int _value(TextEditingController controller) => int.tryParse(controller.text) ?? 0;
+
+  void _submit() {
+    if (_submitted) return;
+    _submitted = true;
+    if (!widget.practice) {
+      widget.onSubmitted(_value(_firstController));
+      return;
+    }
+    final hours = _value(_firstController).clamp(0, 12);
+    final minutes = _value(_secondController).clamp(0, hours == 0 ? 60 : 59);
+    widget.onSubmitted((hours * 60 + minutes).clamp(1, 720));
+  }
+
+  void _onFirstChanged(String value) {
+    if (value.length < 2) return;
+    if (widget.practice) {
+      _secondFocus.requestFocus();
+    } else {
+      _submit();
+    }
+  }
+
+  @override
+  void dispose() {
+    _firstController.dispose();
+    _secondController.dispose();
+    _firstFocus.dispose();
+    _secondFocus.dispose();
+    super.dispose();
+  }
+
+  Widget _field({
+    required Key key,
+    required TextEditingController controller,
+    required FocusNode focusNode,
+    required ValueChanged<String> onChanged,
+    required ValueChanged<String> onSubmitted,
+  }) =>
+      SizedBox(
+        width: 54,
+        height: 48,
+        child: TextField(
+          key: key,
+          controller: controller,
+          focusNode: focusNode,
+          keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.done,
+          style: _TextStyles.value,
+          cursorColor: Colors.white,
+          cursorHeight: 30,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(2),
+          ],
+          decoration: const InputDecoration(
+            isDense: true,
+            contentPadding: EdgeInsets.only(bottom: 3),
+            enabledBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: Colors.white),
+            ),
+            focusedBorder: UnderlineInputBorder(
+              borderSide: BorderSide(color: Colors.white),
+            ),
+          ),
+          onChanged: onChanged,
+          onSubmitted: onSubmitted,
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => TapRegion(
+        onTapOutside: (_) => _submit(),
+        child: SizedBox(
+          height: 48,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _field(
+                key: ValueKey('${widget.title}-input'),
+                controller: _firstController,
+                focusNode: _firstFocus,
+                onChanged: _onFirstChanged,
+                onSubmitted: widget.practice
+                    ? (_) => _secondFocus.requestFocus()
+                    : (_) => _submit(),
+              ),
+              if (widget.practice) ...[
+                const Text(' h ', style: _TextStyles.value),
+                _field(
+                  key: const ValueKey('Practice-minutes'),
+                  controller: _secondController,
+                  focusNode: _secondFocus,
+                  onChanged: (value) {
+                    if (value.length == 2) _submit();
+                  },
+                  onSubmitted: (_) => _submit(),
+                ),
+                const Text(' min', style: _TextStyles.value),
+              ] else
+                Text(' ${widget.unit}', style: _TextStyles.value),
+            ],
+          ),
+        ),
+      );
+}
+
 class _DiscreteSlider extends StatelessWidget {
   const _DiscreteSlider({
     required this.labels,
-    required this.selectedIndex,
+    required this.fraction,
     required this.onChanged,
+    this.showThumb = true,
     this.thumbAsset = 'assets/images/slider_thumb.svg',
   });
 
   static const _thumbRadius = 10.5;
 
   final List<String> labels;
-  final int selectedIndex;
+  final double fraction;
+  final bool showThumb;
   final ValueChanged<int> onChanged;
   final String thumbAsset;
 
@@ -968,7 +1263,7 @@ class _DiscreteSlider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fraction = labels.length == 1 ? 0.0 : selectedIndex / (labels.length - 1);
+    final fraction = this.fraction.clamp(0.0, 1.0);
     return LayoutBuilder(
       builder: (context, constraints) {
         final trackWidth = constraints.maxWidth - _thumbRadius * 2;
@@ -993,11 +1288,12 @@ class _DiscreteSlider extends StatelessWidget {
                   width: trackWidth * fraction,
                   child: const _HorizontalTrack(color: _AppColors.activeTrack),
                 ),
-                Positioned(
-                  top: 0.5,
-                  left: trackWidth * fraction,
-                  child: ExcludeSemantics(child: SvgPicture.asset(thumbAsset)),
-                ),
+                if (showThumb)
+                  Positioned(
+                    top: 0.5,
+                    left: trackWidth * fraction,
+                    child: ExcludeSemantics(child: SvgPicture.asset(thumbAsset)),
+                  ),
                 for (var i = 0; i < labels.length; i++)
                   Positioned(
                     top: 22,
@@ -1095,7 +1391,7 @@ class _CompactVolumeCard extends StatelessWidget {
         title: 'Volume',
         value: '$value',
         labels: List.generate(11, (index) => '$index'),
-        selectedIndex: value,
+        sliderFraction: value / 10,
         onChanged: onChanged,
       );
 }
@@ -1422,7 +1718,12 @@ class _SessionScreenState extends State<SessionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final totalLabel = widget.practiceMinutes == null ? '∞' : '${widget.practiceMinutes} min';
+    final totalMinutes = widget.practiceMinutes;
+    final totalLabel = totalMinutes == null
+        ? '∞'
+        : totalMinutes <= 60
+            ? '$totalMinutes min'
+            : '${totalMinutes ~/ 60} hr ${totalMinutes % 60} min';
     return PopScope<void>(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) _stopSession();
