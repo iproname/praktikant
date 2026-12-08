@@ -18,6 +18,7 @@ class ForegroundSessionSettings {
     required this.intervalMinutes,
     required this.volume,
     required this.soundSelections,
+    required this.doNotDisturbEnabled,
   });
 
   final int preparationSeconds;
@@ -25,10 +26,13 @@ class ForegroundSessionSettings {
   final int? intervalMinutes;
   final int volume;
   final Map<SoundEvent, int> soundSelections;
+  final bool doNotDisturbEnabled;
 }
 
 Future<ForegroundSessionSettings?> getForegroundSessionSettings() async {
-  final encoded = await FlutterForegroundTask.getData<String>(key: _settingsKey);
+  final encoded = await FlutterForegroundTask.getData<String>(
+    key: _settingsKey,
+  );
   if (encoded == null) return null;
   final json = jsonDecode(encoded) as Map<String, dynamic>;
   return ForegroundSessionSettings(
@@ -37,6 +41,7 @@ Future<ForegroundSessionSettings?> getForegroundSessionSettings() async {
     intervalMinutes: json['intervalMinutes'] as int?,
     volume: json['volume'] as int,
     soundSelections: decodeSoundSelections(json),
+    doNotDisturbEnabled: json['doNotDisturbEnabled'] == true,
   );
 }
 
@@ -46,7 +51,9 @@ void meditationTaskCallback() {
 }
 
 class MeditationTaskHandler extends TaskHandler {
-  static const _notificationChannel = MethodChannel('meditation_timer/session_notification');
+  static const _notificationChannel = MethodChannel(
+    'meditation_timer/session_notification',
+  );
 
   SessionController? _session;
   StreamSubscription<void>? _subscription;
@@ -54,6 +61,7 @@ class MeditationTaskHandler extends TaskHandler {
   Map<SoundEvent, int> _soundSelections = defaultSoundSelectionMap();
   String? _notificationState;
   bool _nativeNotificationAvailable = true;
+  bool _doNotDisturbEnabled = false;
 
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
@@ -63,6 +71,7 @@ class MeditationTaskHandler extends TaskHandler {
       return;
     }
     _soundSelections = Map.of(settings.soundSelections);
+    _doNotDisturbEnabled = settings.doNotDisturbEnabled;
 
     final session = SessionController(
       preparationSeconds: settings.preparationSeconds,
@@ -72,6 +81,15 @@ class MeditationTaskHandler extends TaskHandler {
       onSound: (sound, volume) => unawaited(_playSound(sound, volume)),
     );
     _session = session;
+    if (_doNotDisturbEnabled) {
+      try {
+        await _notificationChannel.invokeMethod<void>('startDnd', {
+          'endAt': _dndEndAt(session),
+        });
+      } catch (error) {
+        debugPrint('Do Not Disturb could not start: $error');
+      }
+    }
     _subscription = session.changes.listen((_) => unawaited(_publish()));
     await _publish();
   }
@@ -108,6 +126,29 @@ class MeditationTaskHandler extends TaskHandler {
     session.toggle();
   }
 
+  int? _dndEndAt(SessionController session) {
+    final total = session.practiceMinutes;
+    if (total == null || !session.running || session.completed) return null;
+    final remaining =
+        session.preparation + Duration(minutes: total) - session.elapsed;
+    return DateTime.now().add(remaining).millisecondsSinceEpoch;
+  }
+
+  Future<void> _syncDnd(SessionController session) async {
+    if (!_doNotDisturbEnabled) return;
+    try {
+      if (session.completed) {
+        await _notificationChannel.invokeMethod<void>('stopDnd');
+      } else {
+        await _notificationChannel.invokeMethod<void>('updateDnd', {
+          'endAt': _dndEndAt(session),
+        });
+      }
+    } catch (error) {
+      debugPrint('Do Not Disturb synchronization is unavailable: $error');
+    }
+  }
+
   Future<void> _publish() async {
     final session = _session;
     if (session == null) return;
@@ -126,6 +167,7 @@ class MeditationTaskHandler extends TaskHandler {
         : '${session.notificationStateKey}:${session.elapsed.inSeconds}';
     if (_notificationState == state) return;
     _notificationState = state;
+    await _syncDnd(session);
     try {
       if (_nativeNotificationAvailable) {
         await _updateNotification(session);
@@ -183,6 +225,13 @@ class MeditationTaskHandler extends TaskHandler {
 
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
+    if (_doNotDisturbEnabled) {
+      try {
+        await _notificationChannel.invokeMethod<void>('stopDnd');
+      } catch (error) {
+        debugPrint('Do Not Disturb could not be restored: $error');
+      }
+    }
     await _subscription?.cancel();
     await _session?.dispose();
     await _audioPlayer?.dispose();
@@ -204,6 +253,7 @@ Future<void> startForegroundSession({
   required int? intervalMinutes,
   required int volume,
   required Map<SoundEvent, int> soundSelections,
+  required bool doNotDisturbEnabled,
 }) async {
   if (await FlutterForegroundTask.checkNotificationPermission() !=
       NotificationPermission.granted) {
@@ -231,6 +281,7 @@ Future<void> startForegroundSession({
       'practiceMinutes': practiceMinutes,
       'intervalMinutes': intervalMinutes,
       'volume': volume,
+      'doNotDisturbEnabled': doNotDisturbEnabled,
       ...encodeSoundSelections(soundSelections),
     }),
   );

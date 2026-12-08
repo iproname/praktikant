@@ -13,13 +13,17 @@ class _FakeClock {
 }
 
 Finder _svg(String assetName) => find.byWidgetPredicate(
-      (w) => w is SvgPicture && (w.bytesLoader as SvgAssetLoader).assetName == assetName,
-    );
+  (w) =>
+      w is SvgPicture &&
+      (w.bytesLoader as SvgAssetLoader).assetName == assetName,
+);
 
 dynamic _ringPainter(WidgetTester tester) {
   final customPaint = tester.firstWidget(
     find.byWidgetPredicate(
-      (w) => w is CustomPaint && w.painter.runtimeType.toString() == '_SessionRingPainter',
+      (w) =>
+          w is CustomPaint &&
+          w.painter.runtimeType.toString() == '_SessionRingPainter',
     ),
   ) as CustomPaint;
   return customPaint.painter;
@@ -49,7 +53,11 @@ Future<void> _pumpSession(
   await tester.pump();
 }
 
-Future<void> _advance(WidgetTester tester, _FakeClock clock, Duration duration) async {
+Future<void> _advance(
+  WidgetTester tester,
+  _FakeClock clock,
+  Duration duration,
+) async {
   clock.advance(duration);
   await tester.pump(duration);
 }
@@ -57,9 +65,17 @@ Future<void> _advance(WidgetTester tester, _FakeClock clock, Duration duration) 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('counts down preparation, then counts practice up', (tester) async {
+  testWidgets('counts down preparation, then counts practice up', (
+    tester,
+  ) async {
     final clock = _FakeClock();
-    await _pumpSession(tester, clock, preparationSeconds: 30, practiceMinutes: 24, intervalMinutes: 12);
+    await _pumpSession(
+      tester,
+      clock,
+      preparationSeconds: 30,
+      practiceMinutes: 24,
+      intervalMinutes: 12,
+    );
 
     expect(find.text('00:30'), findsOneWidget);
     expect(find.text('24 min'), findsOneWidget);
@@ -81,7 +97,9 @@ void main() {
     expect(find.text('01:05'), findsOneWidget);
   });
 
-  testWidgets('infinite practice uses a one-hour ring and restarts each hour', (tester) async {
+  testWidgets('infinite practice uses a one-hour ring and restarts each hour', (
+    tester,
+  ) async {
     final clock = _FakeClock();
     await _pumpSession(tester, clock, practiceMinutes: null);
 
@@ -101,7 +119,9 @@ void main() {
     expect(_ringPainter(tester).progress, closeTo(7 / 60, 0.001));
   });
 
-  testWidgets('60-minute practice stops at 60:00 with the initial ring', (tester) async {
+  testWidgets('60-minute practice stops at 60:00 with the initial ring', (
+    tester,
+  ) async {
     final clock = _FakeClock();
     await _pumpSession(tester, clock, practiceMinutes: 60);
 
@@ -120,7 +140,9 @@ void main() {
     expect(_ringPainter(tester).progress, 0);
   });
 
-  testWidgets('Play after completion restarts with the same settings', (tester) async {
+  testWidgets('Play after completion restarts with the same settings', (
+    tester,
+  ) async {
     final clock = _FakeClock();
     await _pumpSession(
       tester,
@@ -148,51 +170,78 @@ void main() {
     expect(_ringPainter(tester).progress, closeTo(1 / 6, 0.001));
   });
 
-  testWidgets('interval bell holes on the infinite ring follow the one-hour scale', (tester) async {
-    final clock = _FakeClock();
-    await _pumpSession(tester, clock, practiceMinutes: null, intervalMinutes: 12);
-    expect(_ringPainter(tester).bellHoles, [0.2, 0.4, 0.6, 0.8, 1.0]);
-  });
+  testWidgets(
+    'interval bell holes on the infinite ring follow the one-hour scale',
+    (tester) async {
+      final clock = _FakeClock();
+      await _pumpSession(
+        tester,
+        clock,
+        practiceMinutes: null,
+        intervalMinutes: 12,
+      );
+      expect(_ringPainter(tester).bellHoles, [0.2, 0.4, 0.6, 0.8, 1.0]);
+    },
+  );
 
-  testWidgets('infinite ring with a one-hour bell gets a hole at the top', (tester) async {
+  testWidgets('infinite ring with a one-hour bell gets a hole at the top', (
+    tester,
+  ) async {
     final clock = _FakeClock();
-    await _pumpSession(tester, clock, practiceMinutes: null, intervalMinutes: 60);
+    await _pumpSession(
+      tester,
+      clock,
+      practiceMinutes: null,
+      intervalMinutes: 60,
+    );
     expect(_ringPainter(tester).bellHoles, [1.0]);
   });
 
-  testWidgets('infinite ring shifts bell holes to the current hour', (tester) async {
+  testWidgets('infinite ring shifts bell holes to the current hour', (
+    tester,
+  ) async {
     final clock = _FakeClock();
-    await _pumpSession(tester, clock, practiceMinutes: null, intervalMinutes: 24);
+    await _pumpSession(
+      tester,
+      clock,
+      practiceMinutes: null,
+      intervalMinutes: 24,
+    );
     expect(_ringPainter(tester).bellHoles, [0.4, 0.8]);
 
     await _advance(tester, clock, const Duration(minutes: 61));
     expect(_ringPainter(tester).bellHoles, [0.2, 0.6, 1.0]);
   });
 
-  testWidgets('pause freezes countdown and resume continues from the same point', (tester) async {
-    final clock = _FakeClock();
-    await _pumpSession(tester, clock, practiceMinutes: 24);
+  testWidgets(
+    'pause freezes countdown and resume continues from the same point',
+    (tester) async {
+      final clock = _FakeClock();
+      await _pumpSession(tester, clock, practiceMinutes: 24);
 
-    await _advance(tester, clock, const Duration(seconds: 10));
-    expect(find.text('00:10'), findsOneWidget);
+      await _advance(tester, clock, const Duration(seconds: 10));
+      expect(find.text('00:10'), findsOneWidget);
 
-    await tester.tap(_svg('assets/images/pause_button.svg'));
-    await tester.pump();
-    expect(_svg('assets/images/play_button.svg'), findsOneWidget);
-    expect(_svg('assets/images/pause_button.svg'), findsNothing);
+      await tester.tap(_svg('assets/images/pause_button.svg'));
+      await tester.pump();
+      expect(_svg('assets/images/play_button.svg'), findsOneWidget);
+      expect(_svg('assets/images/pause_button.svg'), findsNothing);
 
-    await _advance(tester, clock, const Duration(seconds: 100));
-    expect(find.text('00:10'), findsOneWidget);
+      await _advance(tester, clock, const Duration(seconds: 100));
+      expect(find.text('00:10'), findsOneWidget);
 
-    await tester.tap(_svg('assets/images/play_button.svg'));
-    await tester.pump();
-    expect(_svg('assets/images/pause_button.svg'), findsOneWidget);
+      await tester.tap(_svg('assets/images/play_button.svg'));
+      await tester.pump();
+      expect(_svg('assets/images/pause_button.svg'), findsOneWidget);
 
-    await _advance(tester, clock, const Duration(seconds: 5));
-    expect(find.text('00:15'), findsOneWidget);
-  });
+      await _advance(tester, clock, const Duration(seconds: 5));
+      expect(find.text('00:15'), findsOneWidget);
+    },
+  );
 
-  testWidgets('ring shows elapsed fraction and interval bell holes', (tester) async {
+  testWidgets('ring shows elapsed fraction and interval bell holes', (
+    tester,
+  ) async {
     final clock = _FakeClock();
     await _pumpSession(tester, clock, practiceMinutes: 24, intervalMinutes: 12);
 
@@ -212,67 +261,112 @@ void main() {
     expect(_ringPainter(tester).bellHoles, isEmpty);
   });
 
-  testWidgets('plays start, interval and end sounds once at practice boundaries', (tester) async {
-    final clock = _FakeClock();
-    final sounds = <SessionSound>[];
-    final volumes = <double>[];
-    await _pumpSession(
-      tester,
-      clock,
-      preparationSeconds: 30,
-      practiceMinutes: 24,
-      intervalMinutes: 12,
-      volume: 4,
-      onSound: (sound, volume) {
-        sounds.add(sound);
-        volumes.add(volume);
-      },
+  testWidgets(
+    'plays start, interval and end sounds once at practice boundaries',
+    (tester) async {
+      final clock = _FakeClock();
+      final sounds = <SessionSound>[];
+      final volumes = <double>[];
+      await _pumpSession(
+        tester,
+        clock,
+        preparationSeconds: 30,
+        practiceMinutes: 24,
+        intervalMinutes: 12,
+        volume: 4,
+        onSound: (sound, volume) {
+          sounds.add(sound);
+          volumes.add(volume);
+        },
+      );
+
+      expect(sounds, isEmpty);
+      await _advance(tester, clock, const Duration(seconds: 30));
+      expect(sounds, [SessionSound.practiceStart]);
+      expect(volumes, [0.4]);
+
+      await _advance(tester, clock, const Duration(minutes: 12));
+      expect(sounds, [SessionSound.practiceStart, SessionSound.interval]);
+
+      await _advance(tester, clock, const Duration(minutes: 12));
+      expect(sounds, [
+        SessionSound.practiceStart,
+        SessionSound.interval,
+        SessionSound.practiceEnd,
+      ]);
+
+      await _advance(tester, clock, const Duration(minutes: 1));
+      expect(sounds, [
+        SessionSound.practiceStart,
+        SessionSound.interval,
+        SessionSound.practiceEnd,
+      ]);
+    },
+  );
+
+  testWidgets(
+    'sound events still fire at zero so current system volume applies',
+    (tester) async {
+      final clock = _FakeClock();
+      final sounds = <SessionSound>[];
+      await _pumpSession(
+        tester,
+        clock,
+        practiceMinutes: 24,
+        intervalMinutes: 12,
+        volume: 0,
+        onSound: (sound, _) => sounds.add(sound),
+      );
+
+      await _advance(tester, clock, const Duration(minutes: 12));
+      await _advance(tester, clock, const Duration(minutes: 12));
+      await _advance(tester, clock, const Duration(minutes: 1));
+      expect(sounds, [
+        SessionSound.practiceStart,
+        SessionSound.interval,
+        SessionSound.practiceEnd,
+      ]);
+    },
+  );
+
+  testWidgets('Start, Pause, Play and Stop invoke the haptic callback', (
+    tester,
+  ) async {
+    var hapticCalls = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SessionScreen(
+          preparationSeconds: 0,
+          practiceMinutes: 24,
+          onHaptic: () => hapticCalls++,
+        ),
+      ),
     );
+    await tester.pump();
+    expect(hapticCalls, 1);
 
-    expect(sounds, isEmpty);
-    await _advance(tester, clock, const Duration(seconds: 30));
-    expect(sounds, [SessionSound.practiceStart]);
-    expect(volumes, [0.4]);
+    await tester.tap(_svg('assets/images/pause_button.svg'));
+    await tester.pump();
+    expect(hapticCalls, 2);
 
-    await _advance(tester, clock, const Duration(minutes: 12));
-    expect(sounds, [SessionSound.practiceStart, SessionSound.interval]);
+    await tester.tap(_svg('assets/images/play_button.svg'));
+    await tester.pump();
+    expect(hapticCalls, 3);
 
-    await _advance(tester, clock, const Duration(minutes: 12));
-    expect(sounds, [SessionSound.practiceStart, SessionSound.interval, SessionSound.practiceEnd]);
-
-    await _advance(tester, clock, const Duration(minutes: 1));
-    expect(sounds, [SessionSound.practiceStart, SessionSound.interval, SessionSound.practiceEnd]);
+    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pump();
+    expect(hapticCalls, 4);
   });
 
-  testWidgets('sound events still fire at zero so current system volume applies', (tester) async {
-    final clock = _FakeClock();
-    final sounds = <SessionSound>[];
-    await _pumpSession(
-      tester,
-      clock,
-      practiceMinutes: 24,
-      intervalMinutes: 12,
-      volume: 0,
-      onSound: (sound, _) => sounds.add(sound),
-    );
-
-    await _advance(tester, clock, const Duration(minutes: 12));
-    await _advance(tester, clock, const Duration(minutes: 12));
-    await _advance(tester, clock, const Duration(minutes: 1));
-    expect(sounds, [
-      SessionSound.practiceStart,
-      SessionSound.interval,
-      SessionSound.practiceEnd,
-    ]);
-  });
-
-  testWidgets('play on main screen opens session and back arrow returns', (tester) async {
+  testWidgets('main Play starts timer and back arrow animates return', (
+    tester,
+  ) async {
     await tester.pumpWidget(const MeditationTimerApp());
     await tester.pump();
     // Ложное переполнение шапки из-за метрик тестового шрифта (Ahem) — снимаем.
     tester.takeException();
 
-    final playButton = _svg('assets/images/play_button.svg');
+    final playButton = find.bySemanticsLabel('Start meditation');
     await tester.ensureVisible(playButton);
     await tester.pump();
     await tester.tap(playButton);
@@ -282,12 +376,43 @@ void main() {
 
     // По умолчанию Preparation = 30 sec, Practice = 12 min.
     final session = find.byType(SessionScreen);
-    expect(find.descendant(of: session, matching: find.text('00:30')), findsOneWidget);
-    expect(find.descendant(of: session, matching: find.text('12 min')), findsOneWidget);
+    expect(
+      find.descendant(of: session, matching: find.text('00:30')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: session, matching: find.text('12 min')),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel('Pause meditation'), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.pump(const Duration(seconds: 2));
+    expect(
+      find.descendant(of: session, matching: find.text('00:28')),
+      findsOneWidget,
+    );
+
+    final backTarget = find.ancestor(
+      of: find.byIcon(Icons.arrow_back),
+      matching: find.byType(GestureDetector),
+    );
+    final backRect = tester.getRect(backTarget);
+    expect(backRect.size, const Size(48, 48));
+    await tester.tapAt(backRect.topLeft + const Offset(1, 1));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 100));
+    final pageView = tester.widget<PageView>(find.byType(PageView));
+    expect(pageView.controller!.page, greaterThan(1));
+    expect(pageView.controller!.page, lessThan(2));
+    await tester.pumpAndSettle();
     expect(find.text('Meditation Timer'), findsOneWidget);
+
+    await tester.drag(find.byType(PageView), const Offset(-350, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('00:30'), findsOneWidget);
+    expect(find.bySemanticsLabel('Resume meditation'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('00:30'), findsOneWidget);
+    expect(find.bySemanticsLabel('Resume meditation'), findsOneWidget);
   });
 }

@@ -28,16 +28,16 @@ class MeditationTimerApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        debugShowCheckedModeBanner: false,
-        title: 'Meditation Timer',
-        theme: ThemeData(
-          brightness: Brightness.dark,
-          scaffoldBackgroundColor: _AppColors.background,
-          fontFamily: 'Nunito',
-          useMaterial3: true,
-        ),
-        home: const MeditationTimerScreen(),
-      );
+    debugShowCheckedModeBanner: false,
+    title: 'Meditation Timer',
+    theme: ThemeData(
+      brightness: Brightness.dark,
+      scaffoldBackgroundColor: _AppColors.background,
+      fontFamily: 'Nunito',
+      useMaterial3: true,
+    ),
+    home: const MeditationTimerScreen(),
+  );
 }
 
 class MeditationTimerScreen extends StatefulWidget {
@@ -57,6 +57,8 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
   static const _bellMinutesPrefix = 'bell_minutes_';
   static const _legacyPreparationKey = 'preparation_index';
   static const _legacyPracticeKey = 'practice_index';
+  static const _hapticFeedbackKey = 'haptic_feedback';
+  static const _doNotDisturbKey = 'do_not_disturb';
 
   static String _bellPreferenceKey(int? practice) =>
       'bell_index_${practice ?? 'infinite'}';
@@ -70,11 +72,18 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
   };
   final Map<SoundEvent, int> _soundSelections = defaultSoundSelectionMap();
   int _volume = 4;
-  String _version = '0.2.4';
+  String _version = '0.4.2';
+  bool _hapticEnabled = true;
+  bool _doNotDisturbEnabled = false;
+  bool _dndPermissionPending = false;
 
   late final Future<void> _settingsLoaded;
-  final _menuLink = LayerLink();
-  OverlayEntry? _menuEntry;
+  final _pageController = PageController(initialPage: 1);
+  final _sessionKey = GlobalKey<_SessionScreenState>();
+  ForegroundSessionSettings? _restoredSessionSettings;
+  int _pageIndex = 1;
+  int _sessionStartRequest = 0;
+  bool _sessionActive = false;
 
   int get _maxIntervalMinutes {
     final practice = _practiceMinutes;
@@ -100,17 +109,29 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
     ];
   }
 
+  void _selectionHaptic() {
+    if (_hapticEnabled) HapticFeedback.selectionClick();
+  }
+
+  void _controlHaptic() {
+    if (_hapticEnabled) HapticFeedback.lightImpact();
+  }
+
   void _changePractice(int index) {
-    setState(() => _practiceMinutes = practiceValues[index]);
+    final value = practiceValues[index];
+    if (_practiceMinutes == value) return;
+    _selectionHaptic();
+    setState(() => _practiceMinutes = value);
     unawaited(_saveSettings());
   }
 
   void _changeManualPractice(int minutes) {
-    setState(() => _practiceMinutes = minutes.clamp(1, 12 * 60));
+    final value = minutes.clamp(1, 12 * 60);
+    if (_practiceMinutes != value) _selectionHaptic();
+    setState(() => _practiceMinutes = value);
     unawaited(_saveSettings());
   }
 
-  bool _sessionVisible = false;
   bool _restoringSession = false;
 
   bool get _foregroundEnabled =>
@@ -120,14 +141,16 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
   void initState() {
     super.initState();
     _settingsLoaded = _loadSettings();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_loadAppVersion());
     if (_foregroundEnabled) {
-      WidgetsBinding.instance.addObserver(this);
       setSystemVolumeListener((volume) {
         if (mounted) setState(() => _volume = volume);
       });
       unawaited(_loadSystemVolume());
-      unawaited(_loadAppVersion());
-      WidgetsBinding.instance.addPostFrameCallback((_) => _restoreActiveSession());
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _restoreActiveSession(),
+      );
     }
   }
 
@@ -140,7 +163,9 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
       final practiceIndex = preferences.getInt(_legacyPracticeKey);
       if (!mounted) return;
       setState(() {
-        if (preparationSeconds != null && preparationSeconds >= 0 && preparationSeconds <= 99) {
+        if (preparationSeconds != null &&
+            preparationSeconds >= 0 &&
+            preparationSeconds <= 99) {
           _preparationSeconds = preparationSeconds;
         } else if (preparationIndex != null &&
             preparationIndex >= 0 &&
@@ -149,17 +174,22 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
         }
         if (practiceMinutes == -1) {
           _practiceMinutes = null;
-        } else if (practiceMinutes != null && practiceMinutes >= 1 && practiceMinutes <= 720) {
+        } else if (practiceMinutes != null &&
+            practiceMinutes >= 1 &&
+            practiceMinutes <= 720) {
           _practiceMinutes = practiceMinutes;
         } else if (practiceIndex != null &&
             practiceIndex >= 0 &&
             practiceIndex < practiceValues.length) {
           _practiceMinutes = practiceValues[practiceIndex];
         }
-        for (final key in preferences.getKeys().where((key) => key.startsWith(_bellMinutesPrefix))) {
+        for (final key in preferences.getKeys().where(
+          (key) => key.startsWith(_bellMinutesPrefix),
+        )) {
           final suffix = key.substring(_bellMinutesPrefix.length);
           final practice = suffix == 'infinite' ? null : int.tryParse(suffix);
-          if (suffix != 'infinite' && (practice == null || practice < 1 || practice > 720)) {
+          if (suffix != 'infinite' &&
+              (practice == null || practice < 1 || practice > 720)) {
             continue;
           }
           final minutes = preferences.getInt(key);
@@ -170,7 +200,9 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
         for (final practice in practiceValues) {
           if (preferences.containsKey(_bellMinutesKey(practice))) continue;
           final bellIndex = preferences.getInt(_bellPreferenceKey(practice));
-          if (bellIndex != null && bellIndex >= 0 && bellIndex < _bellValuesFor(practice).length) {
+          if (bellIndex != null &&
+              bellIndex >= 0 &&
+              bellIndex < _bellValuesFor(practice).length) {
             _bellSelections[practice] = _bellValuesFor(practice)[bellIndex];
           }
         }
@@ -180,6 +212,8 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
             _soundSelections[event] = normalizeSoundIndex(soundIndex);
           }
         }
+        _hapticEnabled = preferences.getBool(_hapticFeedbackKey) ?? true;
+        _doNotDisturbEnabled = preferences.getBool(_doNotDisturbKey) ?? false;
       });
     } catch (error) {
       debugPrint('Settings could not be loaded: $error');
@@ -192,6 +226,8 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
       await Future.wait([
         preferences.setInt(_preparationSecondsKey, _preparationSeconds),
         preferences.setInt(_practiceMinutesKey, _practiceMinutes ?? -1),
+        preferences.setBool(_hapticFeedbackKey, _hapticEnabled),
+        preferences.setBool(_doNotDisturbKey, _doNotDisturbEnabled),
         for (final entry in _bellSelections.entries)
           preferences.setInt(_bellMinutesKey(entry.key), entry.value ?? 0),
         for (final event in SoundEvent.values)
@@ -242,6 +278,8 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
   }
 
   void _changeVolume(int value) {
+    if (_volume == value) return;
+    _selectionHaptic();
     setState(() => _volume = value);
     if (!_foregroundEnabled) return;
     unawaited(_setSystemVolume(value));
@@ -256,29 +294,93 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
     }
   }
 
+  void _changeHaptic(bool value) {
+    setState(() => _hapticEnabled = value);
+    unawaited(_saveSettings());
+  }
+
+  Future<void> _changeDoNotDisturb(bool value) async {
+    if (!value) {
+      setState(() => _doNotDisturbEnabled = false);
+      unawaited(_saveSettings());
+      return;
+    }
+    try {
+      if (await isDoNotDisturbAccessGranted()) {
+        setState(() => _doNotDisturbEnabled = true);
+        unawaited(_saveSettings());
+        return;
+      }
+      _dndPermissionPending = true;
+      await openDoNotDisturbAccessSettings();
+    } catch (error) {
+      _dndPermissionPending = false;
+      debugPrint('Do Not Disturb access could not be opened: $error');
+    }
+  }
+
+  Future<void> _completeDndPermissionRequest() async {
+    if (!_dndPermissionPending || !_foregroundEnabled) return;
+    _dndPermissionPending = false;
+    try {
+      final granted = await isDoNotDisturbAccessGranted();
+      if (!mounted) return;
+      setState(() => _doNotDisturbEnabled = granted);
+      if (granted) {
+        unawaited(_saveSettings());
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Allow Do Not Disturb access to use this option.'),
+          ),
+        );
+      }
+    } catch (error) {
+      debugPrint('Do Not Disturb access could not be checked: $error');
+    }
+  }
+
+  Future<void> _sendFeedback() async {
+    try {
+      await sendFeedbackEmail();
+    } catch (error) {
+      debugPrint('Email client could not be opened: $error');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No email app is available.')),
+      );
+    }
+  }
+
+  Future<void> _showAbout() => showDialog<void>(
+    context: context,
+    builder: (_) => _AboutDialog(version: _version),
+  );
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      unawaited(_loadSystemVolume());
+      if (_foregroundEnabled) unawaited(_loadSystemVolume());
+      unawaited(_completeDndPermissionRequest());
       _restoreActiveSession();
     }
   }
 
   Future<void> _restoreActiveSession() async {
-    if (!_foregroundEnabled || _sessionVisible || _restoringSession) return;
+    if (!_foregroundEnabled || _restoringSession) return;
     _restoringSession = true;
     try {
-      if (!await FlutterForegroundTask.isRunningService) return;
+      if (!await FlutterForegroundTask.isRunningService) {
+        await stopDoNotDisturb();
+        return;
+      }
       final settings = await getForegroundSessionSettings();
-      if (!mounted || settings == null || _sessionVisible) return;
-      _openSession(
-        preparationSeconds: settings.preparationSeconds,
-        practiceMinutes: settings.practiceMinutes,
-        intervalMinutes: settings.intervalMinutes,
-        volume: settings.volume,
-        soundSelections: settings.soundSelections,
-        startNewSession: false,
-      );
+      if (!mounted || settings == null || _pageIndex == 2) return;
+      setState(() {
+        _restoredSessionSettings = settings;
+        _sessionActive = true;
+      });
+      _goToPage(2);
     } catch (error) {
       debugPrint('Active session could not be restored: $error');
     } finally {
@@ -289,197 +391,389 @@ class _MeditationTimerScreenState extends State<MeditationTimerScreen>
   Future<void> _startSession() async {
     await _settingsLoaded;
     if (!mounted) return;
-    _openSession(
-      preparationSeconds: _preparationSeconds,
-      practiceMinutes: _practiceMinutes,
-      intervalMinutes: _intervalMinutes,
-      volume: _volume,
-      soundSelections: _soundSelections,
+    setState(() {
+      _restoredSessionSettings = null;
+      _sessionStartRequest++;
+      _sessionActive = true;
+    });
+    _goToPage(2);
+  }
+
+  void _goToPage(int page) {
+    if (_sessionActive && page != 2) return;
+    if (!_pageController.hasClients) return;
+    _pageController.animateToPage(
+      page,
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOutCubic,
     );
   }
 
-  void _openSession({
-    required int preparationSeconds,
-    required int? practiceMinutes,
-    required int? intervalMinutes,
-    required int volume,
-    required Map<SoundEvent, int> soundSelections,
-    bool startNewSession = true,
-  }) {
-    if (_sessionVisible) return;
-    _sessionVisible = true;
-    unawaited(
-      Navigator.of(context)
-          .push(
-            MaterialPageRoute<void>(
-              builder: (_) => SessionScreen(
-                preparationSeconds: preparationSeconds,
-                practiceMinutes: practiceMinutes,
-                intervalMinutes: intervalMinutes,
-                volume: volume,
-                soundSelections: soundSelections,
-                useForegroundService: _foregroundEnabled,
-                startNewSession: startNewSession,
-              ),
-            ),
-          )
-          .whenComplete(() => _sessionVisible = false),
-    );
-  }
+  void _leaveSession() => _sessionKey.currentState?._leaveSession();
 
-  void _toggleMenu() {
-    if (_menuEntry != null) {
-      _closeMenu();
-      return;
+  void _onPageChanged(int page) {
+    final leavingSession = _pageIndex == 2 && page != 2;
+    setState(() {
+      _pageIndex = page;
+      if (leavingSession) _sessionStartRequest = 0;
+    });
+    if (leavingSession) {
+      _sessionKey.currentState?._stopSession();
+      _restoredSessionSettings = null;
     }
-    final entry = OverlayEntry(
-      builder: (context) => Stack(
-        children: [
-          // Барьер: тап вне меню закрывает его.
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _closeMenu,
-            ),
-          ),
-          CompositedTransformFollower(
-            link: _menuLink,
-            followerAnchor: Alignment.topRight,
-            targetAnchor: Alignment.bottomRight,
-            offset: const Offset(0, 8),
-            child: _AppMenu(version: _version, onExit: _exitApp),
-          ),
-        ],
-      ),
-    );
-    _menuEntry = entry;
-    Overlay.of(context).insert(entry);
   }
 
-  void _closeMenu() {
-    _menuEntry?.remove();
-    _menuEntry = null;
+  void _onSessionActiveChanged(bool active) {
+    if (!mounted || _sessionActive == active) return;
+    setState(() => _sessionActive = active);
   }
 
-  void _exitApp() {
-    _closeMenu();
-    SystemNavigator.pop();
+  int? _pagePointer;
+  Offset? _pagePointerStart;
+  bool _pageScrollEnabled = true;
+  bool _sliderGestureActive = false;
+
+  void _setSliderGestureActive(bool active) {
+    if (_sliderGestureActive == active) return;
+    setState(() => _sliderGestureActive = active);
+  }
+
+  void _onPagePointerDown(PointerDownEvent event) {
+    if (_pagePointer != null) return;
+    _pagePointer = event.pointer;
+    _pagePointerStart = event.localPosition;
+    if (!_pageScrollEnabled) setState(() => _pageScrollEnabled = true);
+  }
+
+  void _onPagePointerMove(PointerMoveEvent event) {
+    if (event.pointer != _pagePointer) return;
+    final start = _pagePointerStart;
+    if (start == null) return;
+    final delta = event.localPosition - start;
+    if (delta.distanceSquared < 144) return;
+    _pagePointerStart = null;
+    final horizontal = delta.dx.abs() > delta.dy.abs() * 1.5;
+    if (!horizontal && _pageScrollEnabled) {
+      setState(() => _pageScrollEnabled = false);
+    }
+  }
+
+  void _onPagePointerEnd(PointerEvent event) {
+    if (event.pointer != _pagePointer) return;
+    _pagePointer = null;
+    _pagePointerStart = null;
+    if (!_pageScrollEnabled || _sliderGestureActive) {
+      setState(() {
+        _pageScrollEnabled = true;
+        _sliderGestureActive = false;
+      });
+    }
   }
 
   @override
   void dispose() {
-    if (_foregroundEnabled) {
-      WidgetsBinding.instance.removeObserver(this);
-      setSystemVolumeListener(null);
-    }
-    _closeMenu();
+    WidgetsBinding.instance.removeObserver(this);
+    if (_foregroundEnabled) setSystemVolumeListener(null);
+    _pageController.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        body: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final compact = constraints.maxWidth < 360;
-              final sidePadding = compact ? 20.0 : 30.0;
-              final settings = _Settings(
-                preparationSeconds: _preparationSeconds,
-                practiceMinutes: _practiceMinutes,
-                intervalMinutes: _intervalMinutes,
-                bellValues: _bellValues,
-                soundSelections: _soundSelections,
-                volume: _volume,
-                compact: compact,
-                onPreparationChanged: (value) {
-                  setState(() => _preparationSeconds = preparationValues[value]);
-                  unawaited(_saveSettings());
-                },
-                onManualPreparation: (value) {
-                  setState(() => _preparationSeconds = value.clamp(0, 99));
-                  unawaited(_saveSettings());
-                },
-                onPracticeChanged: _changePractice,
-                onManualPractice: _changeManualPractice,
-                onSoundMenuTap: _openSoundMenu,
-                onBellChanged: (value) {
-                  setState(() => _bellSelections[_practiceMinutes] = _bellValues[value]);
-                  unawaited(_saveSettings());
-                },
-                onManualBell: (value) {
-                  setState(() {
-                    _bellSelections[_practiceMinutes] = value == 0 || _maxIntervalMinutes == 0
-                        ? null
-                        : value.clamp(1, _maxIntervalMinutes);
-                  });
-                  unawaited(_saveSettings());
-                },
-                onVolumeChanged: _changeVolume,
-              );
-
-              final settingsHeight = compact ? 676.0 : 502.0;
-              final playAreaHeight = math.max(
-                _AppSizes.roundButton,
-                constraints.maxHeight - _AppSizes.headerHeight - settingsHeight,
-              );
-              return Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 402),
-                  child: SingleChildScrollView(
-                    padding: EdgeInsets.symmetric(horizontal: sidePadding),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _Header(onMenuTap: _toggleMenu, menuLink: _menuLink),
-                        settings,
-                        SizedBox(
-                          height: playAreaHeight,
-                          child: Center(child: _PlayButton(onPressed: _startSession)),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
+  Widget build(BuildContext context) {
+    final restored = _restoredSessionSettings;
+    return PopScope<void>(
+      canPop: _pageIndex == 1,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_pageIndex == 2) {
+          _leaveSession();
+        } else {
+          _goToPage(1);
+        }
+      },
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: _onPagePointerDown,
+        onPointerMove: _onPagePointerMove,
+        onPointerUp: _onPagePointerEnd,
+        onPointerCancel: _onPagePointerEnd,
+        child: PageView(
+          controller: _pageController,
+          physics: _pageScrollEnabled && !_sliderGestureActive
+              ? const PageScrollPhysics()
+              : const NeverScrollableScrollPhysics(),
+          onPageChanged: _onPageChanged,
+          children: [
+            _SettingsScreen(
+              hapticEnabled: _hapticEnabled,
+              doNotDisturbEnabled: _doNotDisturbEnabled,
+              onHapticChanged: _changeHaptic,
+              onDoNotDisturbChanged: _changeDoNotDisturb,
+              onFeedback: _sendFeedback,
+              onAbout: _showAbout,
+              onClose: () => _goToPage(1),
+            ),
+            _buildMainScreen(),
+            SessionScreen(
+              key: _sessionKey,
+              preparationSeconds:
+                  restored?.preparationSeconds ?? _preparationSeconds,
+              practiceMinutes: restored?.practiceMinutes ?? _practiceMinutes,
+              intervalMinutes: restored?.intervalMinutes ?? _intervalMinutes,
+              volume: restored?.volume ?? _volume,
+              soundSelections: restored?.soundSelections ?? _soundSelections,
+              doNotDisturbEnabled:
+                  restored?.doNotDisturbEnabled ?? _doNotDisturbEnabled,
+              useForegroundService: _foregroundEnabled,
+              autoStart: false,
+              pageActive: _pageIndex == 2,
+              startRequest: _sessionStartRequest,
+              onHaptic: _controlHaptic,
+              onActiveChanged: _onSessionActiveChanged,
+              onExit: () => _goToPage(1),
+            ),
+          ],
         ),
-      );
+      ),
+    );
+  }
+
+  Widget _buildMainScreen() => Scaffold(
+    body: SafeArea(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 360;
+          final sidePadding = compact ? 20.0 : 30.0;
+          final settings = _Settings(
+            preparationSeconds: _preparationSeconds,
+            practiceMinutes: _practiceMinutes,
+            intervalMinutes: _intervalMinutes,
+            bellValues: _bellValues,
+            soundSelections: _soundSelections,
+            volume: _volume,
+            compact: compact,
+            onSliderGestureActiveChanged: _setSliderGestureActive,
+            onPreparationChanged: (value) {
+              final newValue = preparationValues[value];
+              if (_preparationSeconds != newValue) _selectionHaptic();
+              setState(() => _preparationSeconds = newValue);
+              unawaited(_saveSettings());
+            },
+            onManualPreparation: (value) {
+              final newValue = value.clamp(0, 99);
+              if (_preparationSeconds != newValue) _selectionHaptic();
+              setState(() => _preparationSeconds = newValue);
+              unawaited(_saveSettings());
+            },
+            onPracticeChanged: _changePractice,
+            onManualPractice: _changeManualPractice,
+            onSoundMenuTap: _openSoundMenu,
+            onBellChanged: (value) {
+              final newValue = _bellValues[value];
+              if (_intervalMinutes != newValue) _selectionHaptic();
+              setState(() => _bellSelections[_practiceMinutes] = newValue);
+              unawaited(_saveSettings());
+            },
+            onManualBell: (value) {
+              final newValue = value == 0 || _maxIntervalMinutes == 0
+                  ? null
+                  : value.clamp(1, _maxIntervalMinutes);
+              if (_intervalMinutes != newValue) _selectionHaptic();
+              setState(() => _bellSelections[_practiceMinutes] = newValue);
+              unawaited(_saveSettings());
+            },
+            onVolumeChanged: _changeVolume,
+          );
+
+          final settingsHeight = compact ? 676.0 : 502.0;
+          final playAreaHeight = math.max(
+            _AppSizes.roundButton,
+            constraints.maxHeight - _AppSizes.headerHeight - settingsHeight,
+          );
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 402),
+              child: SingleChildScrollView(
+                padding: EdgeInsets.symmetric(horizontal: sidePadding),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _Header(onMenuTap: () => _goToPage(0)),
+                    settings,
+                    SizedBox(
+                      height: playAreaHeight,
+                      child: Center(
+                        child: _PlayButton(onPressed: _startSession),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    ),
+  );
 }
 
-class _Header extends StatelessWidget {
-  const _Header({required this.onMenuTap, required this.menuLink});
+class _IconTapTarget extends StatelessWidget {
+  const _IconTapTarget({
+    required this.onTap,
+    required this.child,
+    this.width = 24,
+    this.height = 24,
+    this.alignment = Alignment.center,
+  });
 
-  final VoidCallback onMenuTap;
-  final LayerLink menuLink;
+  final VoidCallback onTap;
+  final Widget child;
+  final double width;
+  final double height;
+  final Alignment alignment;
 
   @override
   Widget build(BuildContext context) => SizedBox(
-        height: _AppSizes.headerHeight,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 20),
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: SizedBox(
-              height: 28.8,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.end,
+    width: 48,
+    height: 48,
+    child: GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Align(
+        alignment: alignment,
+        child: SizedBox(
+          width: width,
+          height: height,
+          child: Center(child: child),
+        ),
+      ),
+    ),
+  );
+}
+
+class _Header extends StatelessWidget {
+  const _Header({required this.onMenuTap});
+
+  final VoidCallback onMenuTap;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: _AppSizes.headerHeight,
+    child: Padding(
+      padding: const EdgeInsets.only(top: 20),
+      child: Stack(
+        children: [
+          const Positioned(
+            left: 41,
+            top: 0,
+            child: Text('Meditation Timer', style: _TextStyles.title),
+          ),
+          Positioned(
+            left: 0,
+            top: 0,
+            child: Semantics(
+              button: true,
+              label: 'Open settings',
+              child: _IconTapTarget(
+                onTap: onMenuTap,
+                width: 21,
+                height: 28.8,
+                alignment: Alignment.topLeft,
+                child: SvgPicture.asset('assets/images/menu.svg'),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _SettingsScreen extends StatelessWidget {
+  const _SettingsScreen({
+    required this.hapticEnabled,
+    required this.doNotDisturbEnabled,
+    required this.onHapticChanged,
+    required this.onDoNotDisturbChanged,
+    required this.onFeedback,
+    required this.onAbout,
+    required this.onClose,
+  });
+
+  final bool hapticEnabled;
+  final bool doNotDisturbEnabled;
+  final ValueChanged<bool> onHapticChanged;
+  final ValueChanged<bool> onDoNotDisturbChanged;
+  final VoidCallback onFeedback;
+  final VoidCallback onAbout;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 402),
+          child: LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              padding: EdgeInsets.symmetric(
+                horizontal: constraints.maxWidth < 360 ? 20 : 30,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('Meditation Timer', style: _TextStyles.title),
-                  CompositedTransformTarget(
-                    link: menuLink,
-                    child: GestureDetector(
-                      onTap: onMenuTap,
-                      behavior: HitTestBehavior.opaque,
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 18, top: 12),
                       child: Semantics(
                         button: true,
-                        label: 'More options',
-                        child: const SizedBox(
+                        label: 'Back to Meditation Timer',
+                        child: SizedBox(
                           width: 48,
-                          height: 48,
-                          child: Icon(Icons.more_vert, size: 24, color: Colors.white),
+                          height: 56,
+                          child: Center(
+                            child: _IconTapTarget(
+                              onTap: onClose,
+                              child: const Icon(
+                                Icons.arrow_forward,
+                                size: 24,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
                         ),
+                      ),
+                    ),
+                  ),
+                  _CardSurface(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text('Settings', style: _TextStyles.label),
+                          const SizedBox(height: 20),
+                          _SettingOption(
+                            title: 'Haptic feedback',
+                            description: 'Haptic feedback when adjusting practice time and starting or stopping a practice',
+                            value: hapticEnabled,
+                            onChanged: onHapticChanged,
+                          ),
+                          const SizedBox(height: 20),
+                          _SettingOption(
+                            title: 'Do Not Disturb',
+                            description: 'Do Not Disturb mode is automatically enabled during practice',
+                            value: doNotDisturbEnabled,
+                            onChanged: onDoNotDisturbChanged,
+                          ),
+                          const SizedBox(height: 20),
+                          _SettingOption(title: 'Feedback', onTap: onFeedback),
+                          const SizedBox(height: 20),
+                          _SettingOption(title: 'About', onTap: onAbout),
+                        ],
                       ),
                     ),
                   ),
@@ -488,45 +782,137 @@ class _Header extends StatelessWidget {
             ),
           ),
         ),
-      );
+      ),
+    ),
+  );
 }
 
-class _AppMenu extends StatelessWidget {
-  const _AppMenu({required this.version, required this.onExit});
+class _SettingOption extends StatelessWidget {
+  const _SettingOption({
+    required this.title,
+    this.description,
+    this.value,
+    this.onChanged,
+    this.onTap,
+  });
 
-  final String version;
-  final VoidCallback onExit;
+  final String title;
+  final String? description;
+  final bool? value;
+  final ValueChanged<bool>? onChanged;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Material(
-        color: Colors.transparent,
-        child: Container(
-          width: 140,
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(15),
-            border: Border.all(color: _AppColors.card, width: 2),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-                child: Text('version $version', style: _TextStyles.menuVersion),
-              ),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: onExit,
-                child: const Padding(
-                  padding: EdgeInsets.fromLTRB(20, 10, 20, 20),
-                  child: Text('Exit', style: _TextStyles.menuExit),
-                ),
-              ),
-            ],
-          ),
-        ),
+  Widget build(BuildContext context) {
+    final text = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: _TextStyles.settingsItem),
+        if (description != null) ...[
+          const SizedBox(height: 4),
+          Text(description!, style: _TextStyles.settingsDescription),
+        ],
+      ],
+    );
+    if (value == null) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: text,
       );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(child: text),
+        const SizedBox(width: 12),
+        Switch(
+          value: value!,
+          onChanged: onChanged,
+          activeThumbColor: _AppColors.card,
+          activeTrackColor: _AppColors.activeTrack,
+        ),
+      ],
+    );
+  }
+}
+
+class _AboutDialog extends StatelessWidget {
+  const _AboutDialog({required this.version});
+
+  final String version;
+
+  @override
+  Widget build(BuildContext context) => Dialog(
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    insetPadding: EdgeInsets.symmetric(
+      horizontal: math.max(0, (MediaQuery.sizeOf(context).width - 300) / 2),
+      vertical: 20,
+    ),
+    child: Container(
+      width: 300,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.9),
+        borderRadius: BorderRadius.circular(15),
+        boxShadow: _AppShadows.card,
+      ),
+      child: Stack(
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 44),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  "Hi! This app is completely free, contains no ads, and does not collect any personal data. I'm glad if it helps you on your journey of self-improvement. Enjoy using it!",
+                  style: _TextStyles.settingsItem,
+                ),
+                const SizedBox(height: 20),
+                Text('version $version', style: _TextStyles.tick),
+                const SizedBox(height: 20),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.of(context).pop(),
+                  child: Container(
+                    width: 260,
+                    height: 35,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: _AppColors.activeTrack,
+                      borderRadius: BorderRadius.circular(15),
+                    ),
+                    child: const Text('Ok', style: _TextStyles.soundMenuSelect),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Positioned(
+            left: 0,
+            top: 0,
+            child: Text('About', style: _TextStyles.aboutTitle),
+          ),
+          Positioned(
+            right: 0,
+            top: 0,
+            child: Semantics(
+              button: true,
+              label: 'Close About',
+              child: _IconTapTarget(
+                onTap: () => Navigator.of(context).pop(),
+                alignment: Alignment.topRight,
+                child: SvgPicture.asset('assets/images/close.svg'),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _SoundSelectionMenu extends StatefulWidget {
@@ -642,7 +1028,10 @@ class _SoundSelectionMenuState extends State<_SoundSelectionMenu> {
                             : null,
                       ),
                       Expanded(
-                        child: Text(soundOptionLabels[index], style: _TextStyles.soundMenuItem),
+                        child: Text(
+                          soundOptionLabels[index],
+                          style: _TextStyles.soundMenuItem,
+                        ),
                       ),
                       if (index == 0)
                         const SizedBox(width: 48, height: 40)
@@ -718,7 +1107,10 @@ class _SoundSelectionMenuState extends State<_SoundSelectionMenu> {
                       height: 35,
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       alignment: Alignment.center,
-                      child: const Text('Cancel', style: _TextStyles.soundMenuCancel),
+                      child: const Text(
+                        'Cancel',
+                        style: _TextStyles.soundMenuCancel,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -733,7 +1125,10 @@ class _SoundSelectionMenuState extends State<_SoundSelectionMenu> {
                         color: _AppColors.activeTrack,
                         borderRadius: BorderRadius.circular(15),
                       ),
-                      child: const Text('Select', style: _TextStyles.soundMenuSelect),
+                      child: const Text(
+                        'Select',
+                        style: _TextStyles.soundMenuSelect,
+                      ),
                     ),
                   ),
                 ],
@@ -782,6 +1177,7 @@ class _Settings extends StatelessWidget {
     required this.soundSelections,
     required this.volume,
     required this.compact,
+    required this.onSliderGestureActiveChanged,
     required this.onPreparationChanged,
     required this.onManualPreparation,
     required this.onPracticeChanged,
@@ -799,6 +1195,7 @@ class _Settings extends StatelessWidget {
   final Map<SoundEvent, int> soundSelections;
   final int volume;
   final bool compact;
+  final ValueChanged<bool> onSliderGestureActiveChanged;
   final ValueChanged<int> onPreparationChanged;
   final ValueChanged<int> onManualPreparation;
   final ValueChanged<int> onPracticeChanged;
@@ -815,13 +1212,19 @@ class _Settings extends StatelessWidget {
     final preparation = _TimerSettingCard(
       title: 'Preparation',
       value: preparationSeconds == 0 ? 'Off' : '$preparationSeconds sec',
-      labels: preparationValues.map((value) => value == 0 ? 'Off' : '$value').toList(),
+      labels: preparationValues
+          .map((value) => value == 0 ? 'Off' : '$value')
+          .toList(),
       sliderFraction: _sliderFraction(preparationValues, preparationSeconds),
-      showSliderThumb: _sliderThumbVisible(preparationValues, preparationSeconds),
+      showSliderThumb: _sliderThumbVisible(
+        preparationValues,
+        preparationSeconds,
+      ),
       thumbAsset: 'assets/images/slider_thumb_preparation.svg',
       soundIndex: normalizeSoundIndex(soundSelections[SoundEvent.preparation]),
       onSoundMenuTap: () => onSoundMenuTap(SoundEvent.preparation),
       onChanged: onPreparationChanged,
+      onSliderGestureActiveChanged: onSliderGestureActiveChanged,
       onManualSubmitted: onManualPreparation,
     );
     final interval = _IntervalBellCard(
@@ -830,6 +1233,7 @@ class _Settings extends StatelessWidget {
       soundIndex: normalizeSoundIndex(soundSelections[SoundEvent.intervalBell]),
       onSoundMenuTap: () => onSoundMenuTap(SoundEvent.intervalBell),
       onChanged: onBellChanged,
+      onSliderGestureActiveChanged: onSliderGestureActiveChanged,
       onManualSubmitted: onManualBell,
     );
     final practice = _TimerSettingCard(
@@ -841,6 +1245,7 @@ class _Settings extends StatelessWidget {
       soundIndex: normalizeSoundIndex(soundSelections[SoundEvent.practice]),
       onSoundMenuTap: () => onSoundMenuTap(SoundEvent.practice),
       onChanged: onPracticeChanged,
+      onSliderGestureActiveChanged: onSliderGestureActiveChanged,
       onManualSubmitted: onManualPractice,
       manualPractice: true,
     );
@@ -854,7 +1259,11 @@ class _Settings extends StatelessWidget {
           const SizedBox(height: 20),
           practice,
           const SizedBox(height: 20),
-          _CompactVolumeCard(value: volume, onChanged: onVolumeChanged),
+          _CompactVolumeCard(
+            value: volume,
+            onChanged: onVolumeChanged,
+            onSliderGestureActiveChanged: onSliderGestureActiveChanged,
+          ),
         ],
       );
     }
@@ -887,6 +1296,7 @@ class _TimerSettingCard extends StatefulWidget {
     required this.labels,
     required this.sliderFraction,
     required this.onChanged,
+    required this.onSliderGestureActiveChanged,
     this.showSliderThumb = true,
     this.soundIndex,
     this.onSoundMenuTap,
@@ -901,6 +1311,7 @@ class _TimerSettingCard extends StatefulWidget {
   final double sliderFraction;
   final bool showSliderThumb;
   final ValueChanged<int> onChanged;
+  final ValueChanged<bool> onSliderGestureActiveChanged;
   final int? soundIndex;
   final VoidCallback? onSoundMenuTap;
   final ValueChanged<int>? onManualSubmitted;
@@ -921,56 +1332,63 @@ class _TimerSettingCardState extends State<_TimerSettingCard> {
 
   @override
   Widget build(BuildContext context) => _CardSurface(
-        height: 154,
-        child: Stack(
-          children: [
-            Positioned(top: 18, left: 20, right: 20, child: Text(widget.title, style: _TextStyles.label)),
-            Positioned(
-              top: 49,
-              left: 20,
-              right: 20,
-              child: _editing
-                  ? _ManualValueEditor(
-                      title: widget.title,
-                      practice: widget.manualPractice,
-                      onSubmitted: _submit,
-                    )
-                  : GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: widget.onManualSubmitted == null
-                          ? null
-                          : () => setState(() => _editing = true),
-                      child: Semantics(
-                        button: widget.onManualSubmitted != null,
-                        label: 'Edit ${widget.title}',
-                        child: Text(widget.value, style: _TextStyles.value),
-                      ),
-                    ),
-            ),
-            if (widget.soundIndex != null && widget.onSoundMenuTap != null)
-              Positioned(
-                top: 6,
-                right: 20,
-                child: _SoundBellButton(
-                  soundIndex: widget.soundIndex!,
-                  onPressed: widget.onSoundMenuTap!,
-                ),
-              ),
-            Positioned(
-              top: 99,
-              left: 9.5,
-              right: 9.5,
-              child: _DiscreteSlider(
-                labels: widget.labels,
-                fraction: widget.sliderFraction,
-                showThumb: widget.showSliderThumb,
-                thumbAsset: widget.thumbAsset,
-                onChanged: widget.onChanged,
-              ),
-            ),
-          ],
+    height: 154,
+    child: Stack(
+      children: [
+        Positioned(
+          top: 18,
+          left: 20,
+          right: 20,
+          child: Text(widget.title, style: _TextStyles.label),
         ),
-      );
+        Positioned(
+          top: 49,
+          left: 20,
+          right: 20,
+          child: _editing
+              ? _ManualValueEditor(
+                  title: widget.title,
+                  practice: widget.manualPractice,
+                  onSubmitted: _submit,
+                  onCancel: () => setState(() => _editing = false),
+                )
+              : GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.onManualSubmitted == null
+                      ? null
+                      : () => setState(() => _editing = true),
+                  child: Semantics(
+                    button: widget.onManualSubmitted != null,
+                    label: 'Edit ${widget.title}',
+                    child: Text(widget.value, style: _TextStyles.value),
+                  ),
+                ),
+        ),
+        if (widget.soundIndex != null && widget.onSoundMenuTap != null)
+          Positioned(
+            top: 6,
+            right: 20,
+            child: _SoundBellButton(
+              soundIndex: widget.soundIndex!,
+              onPressed: widget.onSoundMenuTap!,
+            ),
+          ),
+        Positioned(
+          top: 99,
+          left: 9.5,
+          right: 9.5,
+          child: _DiscreteSlider(
+            labels: widget.labels,
+            fraction: widget.sliderFraction,
+            showThumb: widget.showSliderThumb,
+            thumbAsset: widget.thumbAsset,
+            onChanged: widget.onChanged,
+            onGestureActiveChanged: widget.onSliderGestureActiveChanged,
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _IntervalBellCard extends StatefulWidget {
@@ -980,6 +1398,7 @@ class _IntervalBellCard extends StatefulWidget {
     required this.soundIndex,
     required this.onSoundMenuTap,
     required this.onChanged,
+    required this.onSliderGestureActiveChanged,
     required this.onManualSubmitted,
   });
 
@@ -988,6 +1407,7 @@ class _IntervalBellCard extends StatefulWidget {
   final int soundIndex;
   final VoidCallback onSoundMenuTap;
   final ValueChanged<int> onChanged;
+  final ValueChanged<bool> onSliderGestureActiveChanged;
   final ValueChanged<int> onManualSubmitted;
 
   @override
@@ -1009,7 +1429,12 @@ class _IntervalBellCardState extends State<_IntervalBellCard> {
       height: 154,
       child: Stack(
         children: [
-          Positioned(top: 18, left: 20, right: 20, child: Text('Interval Bell', style: _TextStyles.label)),
+          Positioned(
+            top: 18,
+            left: 20,
+            right: 20,
+            child: Text('Interval Bell', style: _TextStyles.label),
+          ),
           Positioned(
             top: 49,
             left: 20,
@@ -1019,6 +1444,7 @@ class _IntervalBellCardState extends State<_IntervalBellCard> {
                     title: 'Interval Bell',
                     unit: 'min',
                     onSubmitted: _submit,
+                    onCancel: () => setState(() => _editing = false),
                   )
                 : GestureDetector(
                     behavior: HitTestBehavior.opaque,
@@ -1031,8 +1457,14 @@ class _IntervalBellCardState extends State<_IntervalBellCard> {
                           : RichText(
                               text: TextSpan(
                                 children: [
-                                  const TextSpan(text: 'every', style: _TextStyles.prefix),
-                                  TextSpan(text: ' $selectedValue min', style: _TextStyles.value),
+                                  const TextSpan(
+                                    text: 'every',
+                                    style: _TextStyles.prefix,
+                                  ),
+                                  TextSpan(
+                                    text: ' $selectedValue min',
+                                    style: _TextStyles.value,
+                                  ),
                                 ],
                               ),
                             ),
@@ -1042,14 +1474,19 @@ class _IntervalBellCardState extends State<_IntervalBellCard> {
           Positioned(
             top: 6,
             right: 20,
-            child: _SoundBellButton(soundIndex: widget.soundIndex, onPressed: widget.onSoundMenuTap),
+            child: _SoundBellButton(
+              soundIndex: widget.soundIndex,
+              onPressed: widget.onSoundMenuTap,
+            ),
           ),
           Positioned(
             top: 99,
             left: 9.5,
             right: 9.5,
             child: _DiscreteSlider(
-              labels: widget.values.map((value) => value == null ? 'off' : '$value').toList(),
+              labels: widget.values
+                  .map((value) => value == null ? 'Off' : '$value')
+                  .toList(),
               fraction: _sliderFraction(
                 widget.values.map((value) => value ?? 0).toList(),
                 selectedValue ?? 0,
@@ -1059,6 +1496,7 @@ class _IntervalBellCardState extends State<_IntervalBellCard> {
                 selectedValue ?? 0,
               ),
               onChanged: widget.onChanged,
+              onGestureActiveChanged: widget.onSliderGestureActiveChanged,
             ),
           ),
         ],
@@ -1077,29 +1515,30 @@ class _SoundBellButton extends StatelessWidget {
   // остаётся смещённой влево от пиктограммы.
   @override
   Widget build(BuildContext context) => Transform.translate(
-        offset: Offset(soundIndex == 0 ? 15 : 17, 0),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onPressed,
-          child: SizedBox(
-            width: 48,
-            height: 48,
-            child: Center(
-              child: SvgPicture.asset(
-                soundIndex == 0
-                    ? 'assets/images/bell_off.svg'
-                    : 'assets/images/bell.svg',
-              ),
-            ),
+    offset: Offset(soundIndex == 0 ? 15 : 17, 0),
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onPressed,
+      child: SizedBox(
+        width: 48,
+        height: 48,
+        child: Center(
+          child: SvgPicture.asset(
+            soundIndex == 0
+                ? 'assets/images/bell_off.svg'
+                : 'assets/images/bell.svg',
           ),
         ),
-      );
+      ),
+    ),
+  );
 }
 
 class _ManualValueEditor extends StatefulWidget {
   const _ManualValueEditor({
     required this.title,
     required this.onSubmitted,
+    required this.onCancel,
     this.unit = 'sec',
     this.practice = false,
   });
@@ -1108,6 +1547,7 @@ class _ManualValueEditor extends StatefulWidget {
   final String unit;
   final bool practice;
   final ValueChanged<int> onSubmitted;
+  final VoidCallback onCancel;
 
   @override
   State<_ManualValueEditor> createState() => _ManualValueEditorState();
@@ -1119,24 +1559,31 @@ class _ManualValueEditorState extends State<_ManualValueEditor> {
   late final FocusNode _firstFocus;
   late final FocusNode _secondFocus;
   bool _submitted = false;
+  bool _dirty = false;
+  bool _deletingMinute = false;
 
   @override
   void initState() {
     super.initState();
     _firstController = TextEditingController();
     _secondController = TextEditingController();
-    _firstFocus = FocusNode();
-    _secondFocus = FocusNode();
+    _firstFocus = FocusNode()..onKeyEvent = _onFirstKey;
+    _secondFocus = FocusNode()..onKeyEvent = _onSecondKey;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _firstFocus.requestFocus();
     });
   }
 
-  int _value(TextEditingController controller) => int.tryParse(controller.text) ?? 0;
+  int _value(TextEditingController controller) =>
+      int.tryParse(controller.text) ?? 0;
 
   void _submit() {
     if (_submitted) return;
     _submitted = true;
+    if (!_dirty) {
+      widget.onCancel();
+      return;
+    }
     if (!widget.practice) {
       widget.onSubmitted(_value(_firstController));
       return;
@@ -1147,10 +1594,94 @@ class _ManualValueEditorState extends State<_ManualValueEditor> {
   }
 
   void _onFirstChanged(String value) {
+    _dirty = true;
     if (value.length < 2) return;
     if (widget.practice) {
       _secondFocus.requestFocus();
     } else {
+      _submit();
+    }
+  }
+
+  void _focusHours() {
+    _firstFocus.requestFocus();
+    _firstController.selection = TextSelection.collapsed(
+      offset: _firstController.text.length,
+    );
+  }
+
+  void _focusMinutes() {
+    _secondFocus.requestFocus();
+    _secondController.selection = const TextSelection.collapsed(offset: 0);
+  }
+
+  KeyEventResult _onFirstKey(FocusNode node, KeyEvent event) {
+    if (!widget.practice ||
+        (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
+      return KeyEventResult.ignored;
+    }
+    final selection = _firstController.selection;
+    final atEnd =
+        selection.isValid &&
+        selection.isCollapsed &&
+        selection.start == _firstController.text.length;
+    if (!atEnd) return KeyEventResult.ignored;
+
+    if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+      _focusMinutes();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.delete) {
+      _focusMinutes();
+      final minutes = _secondController.text;
+      if (minutes.isNotEmpty) {
+        _dirty = true;
+        _deletingMinute = true;
+        _secondController.value = TextEditingValue(
+          text: minutes.substring(1),
+          selection: const TextSelection.collapsed(offset: 0),
+        );
+        _deletingMinute = false;
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _onSecondKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final selection = _secondController.selection;
+    if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+        selection.isValid &&
+        selection.isCollapsed &&
+        selection.start == 0) {
+      _focusHours();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey != LogicalKeyboardKey.backspace ||
+        _secondController.text.isNotEmpty) {
+      return KeyEventResult.ignored;
+    }
+    _focusHours();
+    final hours = _firstController.text;
+    if (hours.isNotEmpty) {
+      _dirty = true;
+      final shortened = hours.substring(0, hours.length - 1);
+      _firstController.value = TextEditingValue(
+        text: shortened,
+        selection: TextSelection.collapsed(offset: shortened.length),
+      );
+    }
+    return KeyEventResult.handled;
+  }
+
+  void _onSecondChanged(String value) {
+    _dirty = true;
+    if (value.isEmpty) {
+      if (!_deletingMinute) _focusHours();
+    } else if (value.length == 2) {
       _submit();
     }
   }
@@ -1170,73 +1701,70 @@ class _ManualValueEditorState extends State<_ManualValueEditor> {
     required FocusNode focusNode,
     required ValueChanged<String> onChanged,
     required ValueChanged<String> onSubmitted,
-  }) =>
-      SizedBox(
-        width: 54,
-        height: 48,
-        child: TextField(
-          key: key,
-          controller: controller,
-          focusNode: focusNode,
-          keyboardType: TextInputType.number,
-          textInputAction: TextInputAction.done,
-          style: _TextStyles.value,
-          cursorColor: Colors.white,
-          cursorHeight: 30,
-          inputFormatters: [
-            FilteringTextInputFormatter.digitsOnly,
-            LengthLimitingTextInputFormatter(2),
-          ],
-          decoration: const InputDecoration(
-            isDense: true,
-            contentPadding: EdgeInsets.only(bottom: 3),
-            enabledBorder: UnderlineInputBorder(
-              borderSide: BorderSide(color: Colors.white),
-            ),
-            focusedBorder: UnderlineInputBorder(
-              borderSide: BorderSide(color: Colors.white),
-            ),
-          ),
-          onChanged: onChanged,
-          onSubmitted: onSubmitted,
+  }) => SizedBox(
+    width: 54,
+    height: 48,
+    child: TextField(
+      key: key,
+      controller: controller,
+      focusNode: focusNode,
+      keyboardType: TextInputType.number,
+      textInputAction: TextInputAction.done,
+      style: _TextStyles.value,
+      cursorColor: Colors.white,
+      cursorHeight: 30,
+      inputFormatters: [
+        FilteringTextInputFormatter.digitsOnly,
+        LengthLimitingTextInputFormatter(2),
+      ],
+      decoration: const InputDecoration(
+        isDense: true,
+        contentPadding: EdgeInsets.only(bottom: 3),
+        enabledBorder: UnderlineInputBorder(
+          borderSide: BorderSide(color: Colors.white),
         ),
-      );
+        focusedBorder: UnderlineInputBorder(
+          borderSide: BorderSide(color: Colors.white),
+        ),
+      ),
+      onChanged: onChanged,
+      onSubmitted: onSubmitted,
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => TapRegion(
-        onTapOutside: (_) => _submit(),
-        child: SizedBox(
-          height: 48,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _field(
-                key: ValueKey('${widget.title}-input'),
-                controller: _firstController,
-                focusNode: _firstFocus,
-                onChanged: _onFirstChanged,
-                onSubmitted: widget.practice
-                    ? (_) => _secondFocus.requestFocus()
-                    : (_) => _submit(),
-              ),
-              if (widget.practice) ...[
-                const Text(' h ', style: _TextStyles.value),
-                _field(
-                  key: const ValueKey('Practice-minutes'),
-                  controller: _secondController,
-                  focusNode: _secondFocus,
-                  onChanged: (value) {
-                    if (value.length == 2) _submit();
-                  },
-                  onSubmitted: (_) => _submit(),
-                ),
-                const Text(' min', style: _TextStyles.value),
-              ] else
-                Text(' ${widget.unit}', style: _TextStyles.value),
-            ],
+    onTapOutside: (_) => _submit(),
+    child: SizedBox(
+      height: 48,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _field(
+            key: ValueKey('${widget.title}-input'),
+            controller: _firstController,
+            focusNode: _firstFocus,
+            onChanged: _onFirstChanged,
+            onSubmitted: widget.practice
+                ? (_) => _secondFocus.requestFocus()
+                : (_) => _submit(),
           ),
-        ),
-      );
+          if (widget.practice) ...[
+            const Text(' h ', style: _TextStyles.value),
+            _field(
+              key: const ValueKey('Practice-minutes'),
+              controller: _secondController,
+              focusNode: _secondFocus,
+              onChanged: _onSecondChanged,
+              onSubmitted: (_) => _submit(),
+            ),
+            const Text(' min', style: _TextStyles.value),
+          ] else
+            Text(' ${widget.unit}', style: _TextStyles.value),
+        ],
+      ),
+    ),
+  );
 }
 
 class _DiscreteSlider extends StatelessWidget {
@@ -1244,6 +1772,7 @@ class _DiscreteSlider extends StatelessWidget {
     required this.labels,
     required this.fraction,
     required this.onChanged,
+    required this.onGestureActiveChanged,
     this.showThumb = true,
     this.thumbAsset = 'assets/images/slider_thumb.svg',
   });
@@ -1254,6 +1783,7 @@ class _DiscreteSlider extends StatelessWidget {
   final double fraction;
   final bool showThumb;
   final ValueChanged<int> onChanged;
+  final ValueChanged<bool> onGestureActiveChanged;
   final String thumbAsset;
 
   void _select(Offset position, double width) {
@@ -1267,44 +1797,58 @@ class _DiscreteSlider extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final trackWidth = constraints.maxWidth - _thumbRadius * 2;
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (details) => _select(details.localPosition, trackWidth),
-          onHorizontalDragUpdate: (details) => _select(details.localPosition, trackWidth),
-          child: SizedBox(
-            height: 45,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned(
-                  top: 9,
-                  left: _thumbRadius,
-                  right: _thumbRadius,
-                  child: _HorizontalTrack(),
-                ),
-                Positioned(
-                  top: 9,
-                  left: _thumbRadius,
-                  width: trackWidth * fraction,
-                  child: const _HorizontalTrack(color: _AppColors.activeTrack),
-                ),
-                if (showThumb)
+        return Listener(
+          onPointerDown: (_) => onGestureActiveChanged(true),
+          onPointerUp: (_) => onGestureActiveChanged(false),
+          onPointerCancel: (_) => onGestureActiveChanged(false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (details) => _select(details.localPosition, trackWidth),
+            onHorizontalDragUpdate: (details) =>
+                _select(details.localPosition, trackWidth),
+            child: SizedBox(
+              height: 48,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
                   Positioned(
-                    top: 0.5,
-                    left: trackWidth * fraction,
-                    child: ExcludeSemantics(child: SvgPicture.asset(thumbAsset)),
+                    top: 9,
+                    left: _thumbRadius,
+                    right: _thumbRadius,
+                    child: _HorizontalTrack(),
                   ),
-                for (var i = 0; i < labels.length; i++)
                   Positioned(
-                    top: 22,
-                    left: _thumbRadius +
-                        trackWidth * (labels.length == 1 ? 0.0 : i / (labels.length - 1)),
-                    child: FractionalTranslation(
-                      translation: const Offset(-0.5, 0),
-                      child: Text(labels[i], style: _TextStyles.tick),
+                    top: 9,
+                    left: _thumbRadius,
+                    width: trackWidth * fraction,
+                    child: const _HorizontalTrack(
+                      color: _AppColors.activeTrack,
                     ),
                   ),
-              ],
+                  if (showThumb)
+                    Positioned(
+                      top: 0.5,
+                      left: trackWidth * fraction,
+                      child: ExcludeSemantics(
+                        child: SvgPicture.asset(thumbAsset),
+                      ),
+                    ),
+                  for (var i = 0; i < labels.length; i++)
+                    Positioned(
+                      top: 22,
+                      left:
+                          _thumbRadius +
+                          trackWidth *
+                              (labels.length == 1
+                                  ? 0.0
+                                  : i / (labels.length - 1)),
+                      child: FractionalTranslation(
+                        translation: const Offset(-0.5, 0),
+                        child: Text(labels[i], style: _TextStyles.tick),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         );
@@ -1342,9 +1886,10 @@ class _VolumeCard extends StatelessWidget {
           clipBehavior: Clip.none,
           children: [
             Positioned(
-              top: 20,
+              top: 6,
               left: 0,
               right: 0,
+              height: 48,
               child: Center(
                 child: SvgPicture.asset(
                   value == 0
@@ -1353,11 +1898,18 @@ class _VolumeCard extends StatelessWidget {
                 ),
               ),
             ),
-            const Positioned(top: trackTop, left: 23.5, child: _VerticalTrack(height: trackHeight)),
+            const Positioned(
+              top: trackTop,
+              left: 23.5,
+              child: _VerticalTrack(height: trackHeight),
+            ),
             Positioned(
               top: trackTop + trackHeight - fillHeight,
               left: 23.5,
-              child: _VerticalTrack(height: fillHeight, color: _AppColors.activeTrack),
+              child: _VerticalTrack(
+                height: fillHeight,
+                color: _AppColors.activeTrack,
+              ),
             ),
             Positioned(
               top: trackTop + trackHeight - fillHeight - 10.5,
@@ -1371,7 +1923,11 @@ class _VolumeCard extends StatelessWidget {
               top: 295,
               left: 0,
               right: 0,
-              child: Text('$value', textAlign: TextAlign.center, style: _TextStyles.tick),
+              child: Text(
+                '$value',
+                textAlign: TextAlign.center,
+                style: _TextStyles.tick,
+              ),
             ),
           ],
         ),
@@ -1381,19 +1937,25 @@ class _VolumeCard extends StatelessWidget {
 }
 
 class _CompactVolumeCard extends StatelessWidget {
-  const _CompactVolumeCard({required this.value, required this.onChanged});
+  const _CompactVolumeCard({
+    required this.value,
+    required this.onChanged,
+    required this.onSliderGestureActiveChanged,
+  });
 
   final int value;
   final ValueChanged<int> onChanged;
+  final ValueChanged<bool> onSliderGestureActiveChanged;
 
   @override
   Widget build(BuildContext context) => _TimerSettingCard(
-        title: 'Volume',
-        value: '$value',
-        labels: List.generate(11, (index) => '$index'),
-        sliderFraction: value / 10,
-        onChanged: onChanged,
-      );
+    title: 'Volume',
+    value: '$value',
+    labels: List.generate(11, (index) => '$index'),
+    sliderFraction: value / 10,
+    onChanged: onChanged,
+    onSliderGestureActiveChanged: onSliderGestureActiveChanged,
+  );
 }
 
 class _HorizontalTrack extends StatelessWidget {
@@ -1402,9 +1964,12 @@ class _HorizontalTrack extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        height: 4,
-        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
-      );
+    height: 4,
+    decoration: BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(2),
+    ),
+  );
 }
 
 class _VerticalTrack extends StatelessWidget {
@@ -1414,39 +1979,42 @@ class _VerticalTrack extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        height: height,
-        width: 4,
-        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
-      );
+    height: height,
+    width: 4,
+    decoration: BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(2),
+    ),
+  );
 }
 
 class _CardSurface extends StatelessWidget {
-  const _CardSurface({required this.child, required this.height, this.width});
+  const _CardSurface({required this.child, this.height, this.width});
   final Widget child;
-  final double height;
+  final double? height;
   final double? width;
 
   @override
   Widget build(BuildContext context) => Container(
-        width: width,
-        height: height,
-        decoration: BoxDecoration(
-          color: _AppColors.card,
-          borderRadius: BorderRadius.circular(15),
-          boxShadow: _AppShadows.card,
-        ),
-        child: child,
-      );
+    width: width,
+    height: height,
+    decoration: BoxDecoration(
+      color: _AppColors.card,
+      borderRadius: BorderRadius.circular(15),
+      boxShadow: _AppShadows.card,
+    ),
+    child: child,
+  );
 }
 
 class _AppShadows {
   static List<BoxShadow> get card => [
-        BoxShadow(
-          color: Colors.white.withValues(alpha: 0.25),
-          blurRadius: 10,
-          blurStyle: BlurStyle.outer,
-        ),
-      ];
+    BoxShadow(
+      color: Colors.white.withValues(alpha: 0.25),
+      blurRadius: 10,
+      blurStyle: BlurStyle.outer,
+    ),
+  ];
 }
 
 class _PlayButton extends StatelessWidget {
@@ -1456,24 +2024,25 @@ class _PlayButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
-        button: true,
-        label: 'Start meditation',
-        child: GestureDetector(
-          onTap: onPressed,
-          child: Container(
-            width: _AppSizes.roundButton,
-            height: _AppSizes.roundButton,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              boxShadow: _AppShadows.card,
-            ),
-            child: SvgPicture.asset('assets/images/play_button.svg'),
-          ),
+    button: true,
+    label: 'Start meditation',
+    child: GestureDetector(
+      onTap: onPressed,
+      child: Container(
+        width: _AppSizes.roundButton,
+        height: _AppSizes.roundButton,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          boxShadow: _AppShadows.card,
         ),
-      );
+        child: SvgPicture.asset('assets/images/play_button.svg'),
+      ),
+    ),
+  );
 }
 
-/// Экран практики: открывается из главного экрана по нажатию Play.
+/// Экран практики: по свайпу показывает готовый к запуску таймер,
+/// а по Play начинает новую практику с текущими настройками.
 ///
 /// [practiceMinutes] — длительность практики из виджета Practice, null = ∞.
 /// [intervalMinutes] — интервал Interval Bell, null = Off; отметки колокола
@@ -1489,7 +2058,13 @@ class SessionScreen extends StatefulWidget {
     this.soundSelections = defaultSoundSelections,
     this.onSound,
     this.useForegroundService = false,
-    this.startNewSession = true,
+    this.autoStart = true,
+    this.pageActive = true,
+    this.startRequest = 0,
+    this.doNotDisturbEnabled = false,
+    this.onHaptic,
+    this.onActiveChanged,
+    this.onExit,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
@@ -1500,7 +2075,13 @@ class SessionScreen extends StatefulWidget {
   final Map<SoundEvent, int> soundSelections;
   final void Function(SessionSound sound, double volume)? onSound;
   final bool useForegroundService;
-  final bool startNewSession;
+  final bool autoStart;
+  final bool pageActive;
+  final int startRequest;
+  final bool doNotDisturbEnabled;
+  final VoidCallback? onHaptic;
+  final ValueChanged<bool>? onActiveChanged;
+  final VoidCallback? onExit;
   final DateTime Function() _clock;
 
   @override
@@ -1513,21 +2094,31 @@ class _SessionScreenState extends State<SessionScreen> {
   AudioPlayer? _audioPlayer;
   Duration _remoteElapsed = Duration.zero;
   bool _remoteRunning = true;
+  bool _remoteCompleted = false;
+  bool _started = false;
   bool _stopRequested = false;
 
   bool get _usesRemote => widget.useForegroundService && _localSession == null;
 
-  Duration get _elapsed => _usesRemote ? _remoteElapsed : _localSession!.elapsed;
+  bool get _completed =>
+      _usesRemote ? _remoteCompleted : _localSession?.completed ?? false;
+
+  Duration get _elapsed =>
+      _usesRemote ? _remoteElapsed : _localSession?.elapsed ?? Duration.zero;
 
   Duration get _preparation => Duration(seconds: widget.preparationSeconds);
 
-  bool get _inPreparation => widget.preparationSeconds > 0 && _elapsed < _preparation;
+  bool get _inPreparation =>
+      widget.preparationSeconds > 0 && _elapsed < _preparation;
 
   Duration get _practiceElapsed => _inPreparation
       ? Duration.zero
-      : _elapsed - (widget.preparationSeconds > 0 ? _preparation : Duration.zero);
+      : _elapsed -
+            (widget.preparationSeconds > 0 ? _preparation : Duration.zero);
 
-  bool get _running => _usesRemote ? _remoteRunning : _localSession!.running;
+  bool get _running =>
+      _started &&
+      (_usesRemote ? _remoteRunning : _localSession?.running ?? false);
 
   int get _ringTotalMinutes => widget.practiceMinutes ?? 60;
 
@@ -1536,9 +2127,11 @@ class _SessionScreenState extends State<SessionScreen> {
     if (total != null && _practiceElapsed >= Duration(minutes: total)) return 0;
     if (total == null) {
       const hourMilliseconds = Duration.millisecondsPerHour;
-      return (_practiceElapsed.inMilliseconds % hourMilliseconds) / hourMilliseconds;
+      return (_practiceElapsed.inMilliseconds % hourMilliseconds) /
+          hourMilliseconds;
     }
-    final fraction = _practiceElapsed.inMilliseconds / (_ringTotalMinutes * 60000);
+    final fraction =
+        _practiceElapsed.inMilliseconds / (_ringTotalMinutes * 60000);
     return fraction.clamp(0.0, 1.0);
   }
 
@@ -1553,9 +2146,11 @@ class _SessionScreenState extends State<SessionScreen> {
       final hourStart = elapsedMilliseconds == 0
           ? 0
           : ((elapsedMilliseconds - 1) ~/ hourMilliseconds) * hourMilliseconds;
-      for (var minutes = bell;
-          minutes * 60000 <= hourStart + hourMilliseconds;
-          minutes += bell) {
+      for (
+        var minutes = bell;
+        minutes * 60000 <= hourStart + hourMilliseconds;
+        minutes += bell
+      ) {
         final eventMilliseconds = minutes * 60000;
         if (eventMilliseconds > hourStart) {
           holes.add((eventMilliseconds - hourStart) / hourMilliseconds);
@@ -1571,8 +2166,8 @@ class _SessionScreenState extends State<SessionScreen> {
 
   TextStyle get _timeStyle =>
       _practiceElapsed.inSeconds >= 3600 && widget.practiceMinutes != 60
-          ? _TextStyles.sessionTimeCompact
-          : _TextStyles.sessionTime;
+      ? _TextStyles.sessionTimeCompact
+      : _TextStyles.sessionTime;
 
   String get _timeText {
     if (_inPreparation) {
@@ -1591,13 +2186,83 @@ class _SessionScreenState extends State<SessionScreen> {
     super.initState();
     if (widget.useForegroundService) {
       FlutterForegroundTask.addTaskDataCallback(_onReceiveTaskData);
-      if (widget.startNewSession) unawaited(_startForegroundSession());
-    } else {
-      _startLocalSession();
+    }
+    if (widget.autoStart || widget.startRequest != 0) _beginSession();
+  }
+
+  @override
+  void didUpdateWidget(SessionScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.startRequest != 0 &&
+        widget.startRequest != oldWidget.startRequest) {
+      _beginSession();
+    }
+  }
+
+  void _beginSession() {
+    _stopRequested = false;
+    _started = true;
+    _remoteElapsed = Duration.zero;
+    _remoteRunning = true;
+    _remoteCompleted = false;
+    widget.onHaptic?.call();
+    widget.onActiveChanged?.call(true);
+    if (widget.useForegroundService) {
+      unawaited(_startForegroundSession());
+      return;
+    }
+    unawaited(_localSubscription?.cancel());
+    unawaited(_localSession?.dispose());
+    _localSession = null;
+    _startLocalSession();
+  }
+
+  Future<void> _startDnd() async {
+    if (!widget.doNotDisturbEnabled) return;
+    final total = widget.practiceMinutes;
+    final elapsed = _localSession?.elapsed ?? Duration.zero;
+    final endAt = total == null
+        ? null
+        : DateTime.now()
+              .add(
+                Duration(seconds: widget.preparationSeconds) +
+                    Duration(minutes: total) -
+                    elapsed,
+              )
+              .millisecondsSinceEpoch;
+    try {
+      final started = await startDoNotDisturb(endAtMilliseconds: endAt);
+      if (!started && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Do Not Disturb access is not available.'),
+          ),
+        );
+      }
+    } catch (error) {
+      debugPrint('Do Not Disturb could not start: $error');
+    }
+  }
+
+  Future<void> _pauseDnd() async {
+    if (!widget.doNotDisturbEnabled) return;
+    try {
+      await updateDoNotDisturbDeadline();
+    } catch (error) {
+      debugPrint('Do Not Disturb deadline could not be paused: $error');
+    }
+  }
+
+  Future<void> _stopDnd() async {
+    try {
+      await stopDoNotDisturb();
+    } catch (error) {
+      debugPrint('Do Not Disturb could not be restored: $error');
     }
   }
 
   void _startLocalSession() {
+    unawaited(_startDnd());
     final session = SessionController(
       preparationSeconds: widget.preparationSeconds,
       practiceMinutes: widget.practiceMinutes,
@@ -1608,7 +2273,10 @@ class _SessionScreenState extends State<SessionScreen> {
     );
     _localSession = session;
     _localSubscription = session.changes.listen((_) {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      if (session.completed) unawaited(_stopDnd());
+      widget.onActiveChanged?.call(!session.completed);
+      setState(() {});
     });
   }
 
@@ -1629,6 +2297,7 @@ class _SessionScreenState extends State<SessionScreen> {
         intervalMinutes: widget.intervalMinutes,
         volume: widget.volume,
         soundSelections: widget.soundSelections,
+        doNotDisturbEnabled: widget.doNotDisturbEnabled,
       );
     } catch (error) {
       debugPrint('Foreground session could not start: $error');
@@ -1637,7 +2306,9 @@ class _SessionScreenState extends State<SessionScreen> {
       setState(() {});
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Background mode is unavailable. Keep the app open during practice.'),
+          content: Text(
+            'Background mode is unavailable. Keep the app open during practice.',
+          ),
         ),
       );
     }
@@ -1648,10 +2319,15 @@ class _SessionScreenState extends State<SessionScreen> {
     final elapsedMilliseconds = data['elapsedMilliseconds'];
     final running = data['running'];
     if (elapsedMilliseconds is! int || running is! bool) return;
+    final completed = data['completed'] == true;
+    _started = true;
     setState(() {
       _remoteElapsed = Duration(milliseconds: elapsedMilliseconds);
       _remoteRunning = running;
+      _remoteCompleted = completed;
     });
+    widget.onActiveChanged?.call(!completed);
+    if (completed) unawaited(_stopDnd());
   }
 
   Future<void> _playSound(SessionSound sound, double volume) async {
@@ -1669,32 +2345,69 @@ class _SessionScreenState extends State<SessionScreen> {
   }
 
   void _toggleRunning() {
+    if (!_started) {
+      _beginSession();
+      return;
+    }
+    widget.onHaptic?.call();
     if (_usesRemote) {
       final total = widget.practiceMinutes;
-      final restarting = total != null && _practiceElapsed >= Duration(minutes: total);
+      final restarting =
+          total != null && _practiceElapsed >= Duration(minutes: total);
       if (restarting) {
         setState(() {
           _remoteElapsed = Duration.zero;
           _remoteRunning = true;
+          _remoteCompleted = false;
         });
+        widget.onActiveChanged?.call(true);
       }
       FlutterForegroundTask.sendDataToTask({
         'command': restarting ? 'restart' : 'toggle',
       });
     } else {
+      final restarting = _localSession?.completed ?? false;
       _localSession!.toggle();
+      if (restarting) {
+        widget.onActiveChanged?.call(true);
+        unawaited(_startDnd());
+      } else if (_localSession!.running) {
+        unawaited(_startDnd());
+      } else {
+        unawaited(_pauseDnd());
+      }
     }
   }
 
   void _stopSession() {
     if (_stopRequested) return;
     _stopRequested = true;
-    if (_usesRemote) unawaited(_stopForegroundSession());
+    final wasStarted = _started;
+    final usedRemote = _usesRemote;
+    if (wasStarted && !_completed) widget.onHaptic?.call();
+    widget.onActiveChanged?.call(false);
+    if (wasStarted) unawaited(_stopDnd());
+    if (usedRemote && wasStarted) unawaited(_stopForegroundSession());
+    unawaited(_localSubscription?.cancel());
+    unawaited(_localSession?.dispose());
+    setState(() {
+      _localSubscription = null;
+      _localSession = null;
+      _started = false;
+      _remoteElapsed = Duration.zero;
+      _remoteRunning = true;
+      _remoteCompleted = false;
+    });
   }
 
   void _leaveSession() {
     _stopSession();
-    Navigator.of(context).pop();
+    final onExit = widget.onExit;
+    if (onExit != null) {
+      onExit();
+    } else {
+      Navigator.of(context).pop();
+    }
   }
 
   Future<void> _stopForegroundSession() async {
@@ -1710,6 +2423,7 @@ class _SessionScreenState extends State<SessionScreen> {
     if (widget.useForegroundService) {
       FlutterForegroundTask.removeTaskDataCallback(_onReceiveTaskData);
     }
+    if (_started) unawaited(_stopDnd());
     unawaited(_localSubscription?.cancel());
     unawaited(_localSession?.dispose());
     unawaited(_audioPlayer?.dispose());
@@ -1722,9 +2436,10 @@ class _SessionScreenState extends State<SessionScreen> {
     final totalLabel = totalMinutes == null
         ? '∞'
         : totalMinutes <= 60
-            ? '$totalMinutes min'
-            : '${totalMinutes ~/ 60} hr ${totalMinutes % 60} min';
+        ? '$totalMinutes min'
+        : '${totalMinutes ~/ 60} hr ${totalMinutes % 60} min';
     return PopScope<void>(
+      canPop: widget.onExit == null || !widget.pageActive,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) _stopSession();
       },
@@ -1789,19 +2504,21 @@ class _SessionBackButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Align(
-        alignment: Alignment.centerLeft,
-        child: Padding(
-          padding: const EdgeInsets.only(left: 18, top: 12),
-          child: GestureDetector(
+    alignment: Alignment.centerLeft,
+    child: Padding(
+      padding: const EdgeInsets.only(left: 18, top: 12),
+      child: SizedBox(
+        width: 48,
+        height: 56,
+        child: Center(
+          child: _IconTapTarget(
             onTap: onPressed,
-            behavior: HitTestBehavior.opaque,
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-              child: Icon(Icons.arrow_back, size: 24, color: Colors.white),
-            ),
+            child: const Icon(Icons.arrow_back, size: 24, color: Colors.white),
           ),
         ),
-      );
+      ),
+    ),
+  );
 }
 
 /// Кнопка Пауза/Плей с кольцом прогресса.
@@ -1820,47 +2537,50 @@ class _SessionControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-        width: _AppSizes.ringDiameter,
-        height: _AppSizes.ringDiameter,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            CustomPaint(
-              size: const Size.square(_AppSizes.ringDiameter),
-              painter: _SessionRingPainter(progress: progress, bellHoles: bellHoles),
-            ),
-            Semantics(
-              button: true,
-              label: running ? 'Pause meditation' : 'Resume meditation',
-              child: GestureDetector(
-                onTap: onToggle,
-                child: SizedBox(
-                  width: _AppSizes.roundButton,
-                  height: _AppSizes.roundButton,
-                  // В полотне SVG кнопки паузы круг со свечением: полотно 165,
-                  // сам круг ~145, поэтому для круга 90 полотно 102.54.
-                  // OverflowBox позволяет свечению выйти за hit-область 90.
-                  child: OverflowBox(
-                    maxWidth: _AppSizes.ringDiameter,
-                    maxHeight: _AppSizes.ringDiameter,
-                    child: running
-                        ? SvgPicture.asset(
-                            'assets/images/pause_button.svg',
-                            width: _AppSizes.pauseSvg,
-                            height: _AppSizes.pauseSvg,
-                          )
-                        : SvgPicture.asset(
-                            'assets/images/play_button.svg',
-                            width: _AppSizes.roundButton,
-                            height: _AppSizes.roundButton,
-                          ),
-                  ),
-                ),
+    width: _AppSizes.ringDiameter,
+    height: _AppSizes.ringDiameter,
+    child: Stack(
+      alignment: Alignment.center,
+      children: [
+        CustomPaint(
+          size: const Size.square(_AppSizes.ringDiameter),
+          painter: _SessionRingPainter(
+            progress: progress,
+            bellHoles: bellHoles,
+          ),
+        ),
+        Semantics(
+          button: true,
+          label: running ? 'Pause meditation' : 'Resume meditation',
+          child: GestureDetector(
+            onTap: onToggle,
+            child: SizedBox(
+              width: _AppSizes.roundButton,
+              height: _AppSizes.roundButton,
+              // В полотне SVG кнопки паузы круг со свечением: полотно 165,
+              // сам круг ~145, поэтому для круга 90 полотно 102.54.
+              // OverflowBox позволяет свечению выйти за hit-область 90.
+              child: OverflowBox(
+                maxWidth: _AppSizes.ringDiameter,
+                maxHeight: _AppSizes.ringDiameter,
+                child: running
+                    ? SvgPicture.asset(
+                        'assets/images/pause_button.svg',
+                        width: _AppSizes.pauseSvg,
+                        height: _AppSizes.pauseSvg,
+                      )
+                    : SvgPicture.asset(
+                        'assets/images/play_button.svg',
+                        width: _AppSizes.roundButton,
+                        height: _AppSizes.roundButton,
+                      ),
               ),
             ),
-          ],
+          ),
         ),
-      );
+      ],
+    ),
+  );
 }
 
 /// Кольцо прогресса вокруг кнопки: полный круг [trackColor], поверх него дуга
@@ -1902,7 +2622,13 @@ class _SessionRingPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = stroke
         ..strokeCap = StrokeCap.butt;
-      canvas.drawArc(rect, _startAngle, math.pi * 2 * clamped, false, elapsedPaint);
+      canvas.drawArc(
+        rect,
+        _startAngle,
+        math.pi * 2 * clamped,
+        false,
+        elapsedPaint,
+      );
     }
 
     final holePaint = Paint()..color = _AppColors.background;
@@ -1915,12 +2641,14 @@ class _SessionRingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SessionRingPainter oldDelegate) =>
-      oldDelegate.progress != progress || oldDelegate.bellHoles.toString() != bellHoles.toString();
+      oldDelegate.progress != progress ||
+      oldDelegate.bellHoles.toString() != bellHoles.toString();
 }
 
 double _mainPlayBottomMargin(double height, bool compact) {
   final settingsHeight = compact ? 676.0 : 502.0;
-  final freeSpace = height - _AppSizes.headerHeight - settingsHeight - _AppSizes.roundButton;
+  final freeSpace =
+      height - _AppSizes.headerHeight - settingsHeight - _AppSizes.roundButton;
   return math.max(0.0, freeSpace) / 2;
 }
 
@@ -1942,8 +2670,17 @@ class _AppSizes {
 }
 
 class _TextStyles {
-  static const title = TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700, height: 1.2);
-  static const label = TextStyle(color: _AppColors.mutedText, fontSize: 20, height: 1.2);
+  static const title = TextStyle(
+    color: Colors.white,
+    fontSize: 20,
+    fontWeight: FontWeight.w700,
+    height: 1.2,
+  );
+  static const label = TextStyle(
+    color: _AppColors.mutedText,
+    fontSize: 20,
+    height: 1.2,
+  );
   static const soundMenuItem = TextStyle(
     color: Colors.white,
     fontSize: 20,
@@ -1961,32 +2698,59 @@ class _TextStyles {
     fontSize: 20,
     fontWeight: FontWeight.w700,
     height: 1.2,
-  );  static const soundMenuSelect = TextStyle(
+  );
+  static const soundMenuSelect = TextStyle(
     color: Colors.black,
     fontSize: 20,
     fontWeight: FontWeight.w700,
     height: 1.2,
   );
-  static const value = TextStyle(color: Colors.white, fontSize: 36, height: 1.2);
-  static const prefix = TextStyle(color: _AppColors.mutedText, fontSize: 12, height: 1.2);
-  static const tick = TextStyle(color: _AppColors.mutedText, fontSize: 12, height: 1.2);
-  static const sessionTime = TextStyle(color: Colors.white, fontSize: 100, height: 1.0);
-  static const sessionTimeCompact = TextStyle(color: Colors.white, fontSize: 90, height: 1.0);
-  static const sessionTotal = TextStyle(color: _AppColors.mutedText, fontSize: 20, height: 1.2);
-  static const menuVersion = TextStyle(
-    color: _AppColors.mutedText,
-    fontFamily: 'Nunito',
-    fontSize: 12,
-    fontWeight: FontWeight.w400,
-    height: 1.2,
-    decoration: TextDecoration.none,
-  );
-  static const menuExit = TextStyle(
+  static const settingsItem = TextStyle(
     color: Colors.white,
-    fontFamily: 'Nunito',
     fontSize: 20,
     fontWeight: FontWeight.w400,
     height: 1.2,
-    decoration: TextDecoration.none,
+  );
+  static const settingsDescription = TextStyle(
+    color: _AppColors.mutedText,
+    fontSize: 12,
+    fontWeight: FontWeight.w400,
+    height: 1.2,
+  );
+  static const aboutTitle = TextStyle(
+    color: _AppColors.mutedText,
+    fontSize: 20,
+    fontWeight: FontWeight.w400,
+    height: 1.2,
+  );
+  static const value = TextStyle(
+    color: Colors.white,
+    fontSize: 36,
+    height: 1.2,
+  );
+  static const prefix = TextStyle(
+    color: _AppColors.mutedText,
+    fontSize: 12,
+    height: 1.2,
+  );
+  static const tick = TextStyle(
+    color: _AppColors.mutedText,
+    fontSize: 12,
+    height: 1.2,
+  );
+  static const sessionTime = TextStyle(
+    color: Colors.white,
+    fontSize: 100,
+    height: 1.0,
+  );
+  static const sessionTimeCompact = TextStyle(
+    color: Colors.white,
+    fontSize: 90,
+    height: 1.0,
+  );
+  static const sessionTotal = TextStyle(
+    color: _AppColors.mutedText,
+    fontSize: 20,
+    height: 1.2,
   );
 }

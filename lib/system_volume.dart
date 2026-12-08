@@ -15,11 +15,32 @@ Future<void> setSystemVolume(int value) async {
 }
 
 void setSystemVolumeListener(ValueChanged<int>? listener) {
-  _channel.setMethodCallHandler(listener == null
-      ? null
-      : (call) async {
-          if (call.method == 'volumeChanged' && call.arguments is int) {
-            listener(call.arguments as int);
-          }
-        });
+  _channel.setMethodCallHandler(
+    listener == null
+        ? null
+        : (call) async {
+            if (call.method == 'volumeChanged' && call.arguments is int) {
+              listener(call.arguments as int);
+            }
+          },
+  );
 }
+
+Future<bool> isDoNotDisturbAccessGranted() async =>
+    await _channel.invokeMethod<bool>('isDndAccessGranted') ?? false;
+
+Future<void> openDoNotDisturbAccessSettings() =>
+    _channel.invokeMethod<void>('openDndAccessSettings');
+
+Future<bool> startDoNotDisturb({int? endAtMilliseconds}) async =>
+    await _channel.invokeMethod<bool>('startDnd', {
+      'endAt': endAtMilliseconds,
+    }) ??
+    false;
+
+Future<void> updateDoNotDisturbDeadline({int? endAtMilliseconds}) =>
+    _channel.invokeMethod<void>('updateDnd', {'endAt': endAtMilliseconds});
+
+Future<void> stopDoNotDisturb() => _channel.invokeMethod<void>('stopDnd');
+
+Future<void> sendFeedbackEmail() => _channel.invokeMethod<void>('sendFeedback');

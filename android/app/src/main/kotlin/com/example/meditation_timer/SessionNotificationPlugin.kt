@@ -9,6 +9,7 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -32,6 +33,7 @@ class SessionNotificationPlugin : FlutterPlugin, MethodChannel.MethodCallHandler
     private var mainChannel: MethodChannel? = null
     private var mediaSession: MediaSession? = null
     private val audioManager by lazy { context.getSystemService(AudioManager::class.java) }
+    private val doNotDisturbManager by lazy { DoNotDisturbManager(context) }
     private val volumeObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
             mainChannel?.invokeMethod("volumeChanged", systemVolume())
@@ -84,11 +86,42 @@ class SessionNotificationPlugin : FlutterPlugin, MethodChannel.MethodCallHandler
                     setSystemVolume(call.argument<Int>("value") ?: 0)
                     result.success(null)
                 }
+                "isDndAccessGranted" -> result.success(doNotDisturbManager.accessGranted())
+                "openDndAccessSettings" -> {
+                    doNotDisturbManager.openAccessSettings()
+                    result.success(null)
+                }
+                "startDnd" -> result.success(
+                    doNotDisturbManager.start(call.argument<Number>("endAt")?.toLong()),
+                )
+                "updateDnd" -> {
+                    doNotDisturbManager.updateDeadline(call.argument<Number>("endAt")?.toLong())
+                    result.success(null)
+                }
+                "stopDnd" -> {
+                    doNotDisturbManager.restore()
+                    result.success(null)
+                }
+                "sendFeedback" -> {
+                    sendFeedback()
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         } catch (error: Exception) {
             result.error("media_error", error.message, null)
         }
+    }
+
+    private fun sendFeedback() {
+        context.startActivity(
+            Intent(Intent.ACTION_SENDTO).apply {
+                data = Uri.fromParts("mailto", "ipro.name@gmail.com", null)
+                putExtra(Intent.EXTRA_EMAIL, arrayOf("ipro.name@gmail.com"))
+                putExtra(Intent.EXTRA_SUBJECT, "Praktikant - Meditation Timer")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+        )
     }
 
     private fun systemVolume(): Int {
@@ -207,6 +240,11 @@ class SessionNotificationPlugin : FlutterPlugin, MethodChannel.MethodCallHandler
 
     override fun onTaskDestroy() {
         backgroundEngineActive = false
+        try {
+            doNotDisturbManager.restore()
+        } catch (error: Exception) {
+            android.util.Log.w("MeditationTimer", "Could not restore Do Not Disturb", error)
+        }
         mediaSession?.release()
         mediaSession = null
         if (!mainEngineAttached) ForegroundService.removeTaskLifecycleListener(this)

@@ -13,9 +13,11 @@ List<String> _bellCardTexts(WidgetTester tester) {
 }
 
 int? _selectedBell(WidgetTester tester) {
-  final dynamic card = tester.widget<Widget>(find.byWidgetPredicate(
-    (w) => w.runtimeType.toString() == '_IntervalBellCard',
-  ));
+  final dynamic card = tester.widget<Widget>(
+    find.byWidgetPredicate(
+      (w) => w.runtimeType.toString() == '_IntervalBellCard',
+    ),
+  );
   return card.selectedValue as int?;
 }
 
@@ -35,10 +37,16 @@ Future<void> _tapBell(WidgetTester tester, double fraction) async {
   await _tapCardSlider(tester, card, fraction);
 }
 
-Future<void> _tapCardSlider(WidgetTester tester, Finder card, double fraction) async {
+Future<void> _tapCardSlider(
+  WidgetTester tester,
+  Finder card,
+  double fraction,
+) async {
   final rect = tester.getRect(card);
   // Тап по строке подписей слайдера; не ровно по краю — hit-test не включает границу.
-  await tester.tapAt(Offset(rect.left + 20 + (rect.width - 40) * fraction, rect.top + 121));
+  await tester.tapAt(
+    Offset(rect.left + 20 + (rect.width - 40) * fraction, rect.top + 121),
+  );
   await tester.pump();
 }
 
@@ -52,36 +60,47 @@ Future<void> _pumpMainScreen(WidgetTester tester) async {
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('default settings and interval bell options match practice duration', (tester) async {
-    await _pumpMainScreen(tester);
+  testWidgets(
+    'default settings and interval bell options match practice duration',
+    (tester) async {
+      await _pumpMainScreen(tester);
 
-    expect(find.text('30 sec'), findsOneWidget);
-    expect(find.text('12 min'), findsOneWidget);
-    expect(_bellCardTexts(tester), containsAllInOrder(['off', '6']));
+      expect(find.text('30 sec'), findsOneWidget);
+      expect(find.text('12 min'), findsOneWidget);
+      expect(_bellCardTexts(tester), containsAllInOrder(['Off', '6']));
 
-    await _tapPractice(tester, 0);
-    expect(_bellCardTexts(tester), containsAllInOrder(['off']));
+      await _tapPractice(tester, 0);
+      expect(_bellCardTexts(tester), containsAllInOrder(['Off']));
 
-    await _tapPractice(tester, 2 / 6);
-    expect(_bellCardTexts(tester), containsAllInOrder(['off', '12']));
+      await _tapPractice(tester, 2 / 6);
+      expect(_bellCardTexts(tester), containsAllInOrder(['Off', '12']));
 
-    await _tapPractice(tester, 3 / 6);
-    expect(_bellCardTexts(tester), containsAllInOrder(['off', '12', '24']));
+      await _tapPractice(tester, 3 / 6);
+      expect(_bellCardTexts(tester), containsAllInOrder(['Off', '12', '24']));
 
-    await _tapPractice(tester, 4 / 6);
-    expect(_bellCardTexts(tester), containsAllInOrder(['off', '12', '24', '36']));
+      await _tapPractice(tester, 4 / 6);
+      expect(
+        _bellCardTexts(tester),
+        containsAllInOrder(['Off', '12', '24', '36']),
+      );
 
-    await _tapPractice(tester, 5 / 6);
-    expect(_bellCardTexts(tester), containsAllInOrder(['off', '12', '24', '36', '48']));
+      await _tapPractice(tester, 5 / 6);
+      expect(
+        _bellCardTexts(tester),
+        containsAllInOrder(['Off', '12', '24', '36', '48']),
+      );
 
-    await _tapPractice(tester, 0.97);
-    expect(
-      _bellCardTexts(tester),
-      containsAllInOrder(['off', '12', '24', '36', '48', '60']),
-    );
-  });
+      await _tapPractice(tester, 0.97);
+      expect(
+        _bellCardTexts(tester),
+        containsAllInOrder(['Off', '12', '24', '36', '48', '60']),
+      );
+    },
+  );
 
-  testWidgets('each practice duration retains its own selected interval', (tester) async {
+  testWidgets('each practice duration retains its own selected interval', (
+    tester,
+  ) async {
     await _pumpMainScreen(tester);
 
     await _tapPractice(tester, 2 / 6);
@@ -104,7 +123,9 @@ void main() {
     expect(_selectedBell(tester), 12);
   });
 
-  testWidgets('selected settings are restored after restarting the app', (tester) async {
+  testWidgets('selected settings are restored after restarting the app', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues({
       'preparation_index': 3,
       'practice_index': 3,
