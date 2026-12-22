@@ -1,17 +1,32 @@
-# meditation_timer
 
-A new Flutter project.
+# Privacy Policy — Praktikant — Meditation Timer
 
-## Getting Started
+**Last updated: December 22, 2026**
 
-This project is a starting point for a Flutter application.
+Praktikant — Meditation Timer is a free meditation timer app. We respect users' privacy and do not collect personal data.
 
-A few resources to get you started if this is your first Flutter project:
+## 1. Data Collection and Use
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+The app does not collect, store, or share users' personal data with third parties.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+We do not use advertising or analytics tools, require registration, or create user accounts.
+
+App settings and data necessary for the app to function may be stored locally on the user's device.
+
+## 2. Sharing of Data with Third Parties
+
+The app does not share users' data with third parties.
+
+## 3. Data Security
+
+The app does not maintain separate databases of user information or transmit personal data to external servers.
+
+## 4. Changes to This Privacy Policy
+
+If the app's functionality or data handling practices change, this Privacy Policy will be updated accordingly. The latest version will always be available at the published URL.
+
+## 5. Contact
+
+If you have any questions about this Privacy Policy, please contact us:
+
+**Email:** ipro.studio@protonmail.com
